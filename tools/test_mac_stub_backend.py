@@ -186,7 +186,17 @@ finally:
 
 # --secret answers the D-18 hello
 secret = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
-key = base64.urlsafe_b64decode(secret + "=")
+# D-20 / SEC-b: the HMAC key is the ASCII bytes of the secret string as carried in the variable, NOT its base64-decoded form.
+key = secret.encode("ascii")
+# Cross-check of that convention against app/appsecret.py (a child with the env set; the module pops the variable at import):
+# its go2rtc API password is HMAC(ASCII secret, "sentinel-eye/go2rtc-api/v1"), so the same key rule must give the same value here.
+_child = subprocess.run(
+    [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import appsecret; "
+     "print(appsecret.go2rtc_credentials().api_password)", str(ROOT / "app")],
+    capture_output=True, text=True, timeout=30, env={**os.environ, "SENTINEL_APP_SECRET": secret})
+_want_api = base64.urlsafe_b64encode(hmac.new(key, b"sentinel-eye/go2rtc-api/v1", hashlib.sha256).digest()).rstrip(b"=").decode()[:43]
+check("key convention: appsecret's go2rtc API password equals HMAC(ASCII secret, label)",
+      _child.returncode == 0 and _child.stdout.strip() == _want_api)
 nonce = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
 nb = base64.urlsafe_b64decode(nonce + "=")
 
