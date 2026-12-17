@@ -27,6 +27,47 @@ def check(name, ok, extra=""):
     print(("PASS " if ok else "FAIL ") + name + (f"  [{extra}]" if extra else ""))
 
 
+PINNED_USES = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)@[0-9a-f]{40}$")
+TAG_USES = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)@v\d+$")
+USES_LINE = re.compile(r"^(?P<ind>\s*-\s*)uses:\s*(?P<repo>[\w.-]+/[\w.-]+)@(?P<ref>\S+)(?P<rest>\s+#\s*v\d+\.\d+\.\d+)?\s*$")
+# U-97 logged change: the only lines a pin may add around a checkout.
+PIN_EXTRA = ("with:", "persist-credentials: false")
+
+
+def normalize_job(job):
+    """U-97: map `uses: repo@<40-hex sha>` and `repo@vN` to `repo@PIN`, and drop `with: persist-credentials: false`
+    from checkout steps only. Everything else must still equal main's job."""
+    job = json.loads(json.dumps(job))
+    for s in job.get("steps", []):
+        u = str(s.get("uses", ""))
+        m = PINNED_USES.match(u) or TAG_USES.match(u)
+        if m:
+            s["uses"] = m["repo"] + "@PIN"
+        if u.startswith("actions/checkout@"):
+            w = s.get("with")
+            if isinstance(w, dict) and w.get("persist-credentials") is False:
+                del w["persist-credentials"]
+                if not w:
+                    del s["with"]
+    return job
+
+
+def line_change_allowed(old_block, new_block):
+    """U-97: a replaced block is allowed only if each old `uses: repo@vN` line became `uses: repo@<40-hex sha>`
+    (optional `# vX.Y.Z` comment, same repo, same indent) plus the checkout `with:` / `persist-credentials: false`."""
+    olds = [l for l in old_block]
+    news = [l for l in new_block if l.strip() not in PIN_EXTRA]
+    if len(olds) != len(news) or len(new_block) - len(news) > 2 * len(olds):
+        return False
+    for o, n in zip(olds, news):
+        mo, mn = USES_LINE.match(o), USES_LINE.match(n)
+        if not (mo and mn and mo["ind"] == mn["ind"] and mo["repo"] == mn["repo"]):
+            return False
+        if not (re.fullmatch(r"v\d+", mo["ref"]) and re.fullmatch(r"[0-9a-f]{40}", mn["ref"])):
+            return False
+    return True
+
+
 def steps_text(job):
     return "\n".join(str(s.get("run", "")) for s in job.get("steps", []))
 
@@ -43,18 +84,22 @@ def main():
 
     jobs = wf.get("jobs", {})
     for j in ("syntax-check", "tests"):
-        check(f"job {j} equals main's", jobs.get(j) == frozen["jobs"][j])
+        # U-97 (logged change): equal to main's job up to SHA-pinned `uses:` and checkout persist-credentials.
+        check(f"job {j} equals main's (modulo U-97 pins)",
+              isinstance(jobs.get(j), dict) and normalize_job(jobs[j]) == normalize_job(frozen["jobs"][j]))
 
-    # Diff vs main: only the two trigger lines may change; everything else is an insertion.
+    # Diff vs main: only the two trigger lines and (U-97) the `uses:` pins may change; the rest is insertion.
     old = frozen["lines"]
     new = text.splitlines()
     ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
-    changed, bad = 0, []
+    changed, pinned, bad = 0, 0, []
     for tag, i1, i2, j1, j2 in ops:
         if tag in ("equal", "insert"):
             continue
         if tag == "replace" and old[i1:i2] == [OLD_BRANCHES] and new[j1:j2] == [NEW_BRANCHES]:
             changed += 1
+        elif tag == "replace" and line_change_allowed(old[i1:i2], new[j1:j2]):
+            pinned += 1
         else:
             bad.append((tag, old[i1:i2], new[j1:j2]))
     check("diff vs main: exactly two branches lines changed", changed == 2, f"changed={changed}")
