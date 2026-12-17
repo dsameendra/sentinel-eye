@@ -57,6 +57,8 @@ def ip_of(conn) -> str:
 
 
 def _is_loopback(host: str) -> bool:
+    """True for 127.0.0.0/8, ::1 and IPv4-mapped loopback. An unparsable peer is not loopback, so today's
+    bypass logic applies to it (that logic still refuses proxy headers)."""
     try:
         a = ipaddress.ip_address(host)
     except ValueError:
@@ -91,7 +93,11 @@ def principal_for(conn) -> Principal:
         if got:
             s, u = got
             return Principal(u["id"], u["username"], u["role"], "session", s, u)
-    role = None if app_mode and _is_loopback(peer(conn)) else auth.bypass_role(peer(conn), conn.headers, auth.get_config())
+    # bypass_cidrs containing 127.0.0.1 must not reopen the no-accounts hole (SEC-a, Trusted networks)
+    if app_mode and _is_loopback(peer(conn)):
+        role = None
+    else:
+        role = auth.bypass_role(peer(conn), conn.headers, auth.get_config())
     if role:
         return Principal(None, f"lan-{role}", role, "bypass")
     return Principal(None, "", "", "anon")
