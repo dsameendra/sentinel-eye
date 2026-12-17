@@ -853,5 +853,7 @@ It is read once at import and popped from `os.environ`; `enabled()` reports whet
 presented value in constant time, and `go2rtc_credentials()` derives the go2rtc API and RTSP credentials with
 HMAC-SHA256 over fixed labels. It is unset under `run.sh` and Docker, so nothing changes there. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed).
 
+`GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
+
 With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.
 When the secret is set, the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off and answer 404 to everyone. With it unset they are served as before.
