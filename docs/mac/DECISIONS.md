@@ -456,7 +456,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 
   | Tool | Used by | Licence | Pin |
   |---|---|---|---|
-  | XcodeGen | U-01 (CI), U-21 | MIT | version and archive SHA-256 read from the upstream release page by U-01 and written into `mac/build/pins.env` and the workflow; **not invented here** |
+  | XcodeGen | U-01 (CI), U-21 | MIT | **2.49.1**, `https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip`, SHA-256 `85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b` (computed from a local download and equal to the digest GitHub shows for the asset); recorded in `mac/build/pins.env` and verified in CI with `shasum -a 256 -c`. Why: generates `SentinelEye.xcodeproj` from `mac/project.yml` so no project file is committed |
   | mutmut | M100 Python units | MIT (confirm in the unit) | exact version in `requirements-dev.txt` |
   | muter or hand-made mutants | M100 Swift units | confirm in the unit | exact release |
   | dmgbuild | U-72 | MIT (confirm in the unit) | exact version |
