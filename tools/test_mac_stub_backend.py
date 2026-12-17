@@ -214,7 +214,7 @@ finally:
     s.stop()
 
 # data-driven: a new routes file is picked up with no edit to the stub or to core.json
-tmp = Path(tempfile.mkdtemp(prefix="stubroutes-", dir=os.environ.get("TMPDIR", "/private/tmp")))
+tmp = Path(tempfile.mkdtemp(prefix="stubroutes-"))
 try:
     rd = tmp / "routes"
     rd.mkdir()
