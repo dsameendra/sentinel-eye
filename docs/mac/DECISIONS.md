@@ -15,14 +15,16 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 | D-06 | LGPL ffmpeg: no libx264 | Decided |
 | D-07 | Process lifecycle | Decided (start timeout to add) |
 | D-08 | Local Network permission | Decided (prompt behaviour is a manual check) |
-| D-09 | Signing and distribution | Decided |
+| D-09 | Signing and distribution | Decided in outline; **four sub-items PENDING USER** (credentials location, protected Environment, release go-ahead, identity creation) |
 | D-10 | Updates | **PENDING USER** |
 | D-11 | AI enhancer on Mac | **PENDING USER** |
-| D-12 | Backend hooks and two backend fixes | Decided (each is its own test-first unit); one sub-item needs approval, see entry |
-| D-13 | Data and credentials | Decided (RTSP password in argv to be evaluated in the spec) |
+| D-12 | Backend hooks and two backend fixes | Decided (each is its own test-first unit). **Rev 2:** the Mac-needed fixes are gated on `SENTINEL_APP_SECRET` (no approval needed); the "applies to everyone" versions are separate optional units pending approval |
+| D-13 | Data and credentials | Decided (rev 2: app secret is memory-only; argv exposure is an experiment with a fail-closed default) |
 | D-14 | LAN access | Decided |
 | D-15 | Target platform and toolchain | Decided |
-| D-16 | Testing strategy | Decided |
+| D-16 | Testing strategy | Decided (rev 2: LOCAL-ONLY tag for hardware-dependent checks) |
+| D-17 | New developer and CI dependencies: pins and licences | Decided as a policy; each tool is ask-first and its pin is recorded in the unit that adds it |
+| D-18 | App-to-backend mutual authentication (port squatting) | Decided (rev 2, red-team RT1/RT2) |
 
 ---
 
@@ -124,8 +126,17 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   - **go2rtc v1.9.14** (SHA-256 pinned, same pin as `run.sh`);
   - the backend copied from `git ls-files app web` only, so `data/`, `.env` and `.git` cannot leak.
   - **Hash-based (`unchecked-hash`) `.pyc`** so copies and DMG mounts do not rewrite pycs into the signed bundle.
-  - The launcher runs `python3.14 -I -B -m uvicorn --app-dir Resources/app server:app` (`-I` ignores `PYTHON*`; `-B` stops
-    bytecode writes). Signing is inside-out. The only entitlement is `com.apple.security.cs.disable-library-validation`
+  - **One canonical launch form (rev 2)** for everything the app or the guardian starts (uvicorn, the `auth.py` recovery CLI):
+    `python3.14 -I -B Resources/launch.py module uvicorn --app-dir Resources/app server:app ...` and
+    `python3.14 -I -B Resources/launch.py script app/auth.py <args>` (a `script` target is a path **relative to `Resources/`**,
+    for example `app/auth.py` or `guardian.py`; anything that resolves outside `Resources/` is refused; the directory
+    `Resources/app` is what is put on `sys.path`). `-I` ignores `PYTHON*` and drops the script directory from
+    `sys.path`, so the app's flat imports (`from settings import DATA`, `import hwaccel`) fail unless a tiny bootstrap,
+    `launch.py`, first inserts `Resources/app` into `sys.path` and then runs the target with `runpy`. `-B` stops bytecode
+    writes. (SPIKE-3 ran `-m uvicorn --app-dir`, which inserts the directory itself; scripts were not exercised under `-I`.)
+    The relay `hikrelay.py` is **not** started by us: go2rtc runs it from `go2rtc.source_for` as `exec:<sys.executable>
+    <RELAY> ...` with no flags, and its flat imports work only because the script directory is on `sys.path`; it relies on
+    the clean environment the guardian builds (SPEC section 1.1). Signing is inside-out. The only entitlement is `com.apple.security.cs.disable-library-validation`
     (narrow it to `python3.14` in the real build and re-test).
   - Build outside iCloud-synced folders (`BUILD_DIR`): iCloud puts `com.apple.FinderInfo` on the bundle root and codesign
     rejects it.
@@ -136,8 +147,9 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   forbidden references, 0 files written into the bundle. `tools/test_export.py` 12/12 under the bundled Python and
   ffmpeg. **Size: 252 MB app; DMG 139.8 MB (UDZO) or 120.7 MB (ULMO).** First launch of a fresh copy took 3 to 8 s.
 - **Consequences:** Needs licence texts (PBS, FFmpeg LGPL, go2rtc and Go dependency notices) and the LGPL source offer
-  (pinned tarball plus `build-ffmpeg.sh`, no patches). ffmpeg tarball hash is trust-on-first-use: verify the upstream GPG
-  signature once in CI. Health-check timeout must be generous. Not tested: macOS below 26, x86_64, the `rtsp` push into
+  (pinned tarball plus `build-ffmpeg.sh`, no patches). The pinned tarball's SHA-256 is checked **and the upstream GPG
+  signature of the tarball is verified on every build** (red-team RT12), with the signing key's fingerprint pinned in
+  `pins.env`. Health-check timeout must be generous. Not tested: macOS below 26, x86_64, the `rtsp` push into
   go2rtc, go2rtc's `ffmpeg:` transcode source.
 - **Parity IDs:** M-001..M-005, M-021, E-001, E-011, E-018.
 
@@ -219,25 +231,40 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 
 ## D-09 Signing and distribution
 
-- **Status:** Decided.
+- **Status:** Decided in outline (rev 2). Four sub-items are **PENDING USER**: (1) where the signing-credentials record
+  lives, (2) creating the protected GitHub Environment, (3) the explicit go-ahead to create the identity, add repository
+  secrets, tag and publish (Phase 5 "approved"), (4) the clean-Mac test environment (STATUS "Checkpoint questions").
 - **Context:** Ad-hoc signing changes the designated requirement on every build. That breaks Keychain item access and
   TCC/Local Network grants across updates. Ad-hoc also has no Team ID, which is why library validation must be disabled
   (D-04). No Apple Developer ID is assumed.
 - **Decision:**
   - Sign every release with a **stable self-signed code-signing identity, "Sentinel Eye Code Signing"** (same pattern as
     the Earmark/Downer apps), not per-build ad-hoc.
-  - **Not notarized.** First-open Gatekeeper steps (right-click Open, or `xattr -dr com.apple.quarantine`) are documented
-    in the README and the DMG background.
+  - **Not notarized.** The README and the DMG background describe the macOS 26 first-open path: open the app once, then
+    **System Settings > Privacy & Security > Open Anyway**. **No `xattr` instruction appears anywhere** (red-team RT12;
+    AC-905 greps for it). The certificate's **leaf SHA-256 and SHA-1 fingerprints** are published in the README and in
+    every release's notes, with a `codesign -dvv` / `codesign -d -r-` check the user can run.
   - **arm64 only; `LSMinimumSystemVersion` 26.0.**
-  - DMG built with a **pinned `dmgbuild`**; a SHA-256 file is published alongside.
-  - **GitHub Actions builds the release.** The signing identity (.p12 and its password) is stored as repository secrets.
-    A credentials record is kept on the user's Desktop, owner-only. Neither the .p12, the password nor the record is
-    ever committed or printed.
+  - DMG built with a **pinned `dmgbuild`**; the SHA-256 is published on the release page **and** in the repository (a
+    signed tag or signed commit), so a tampered release page alone cannot change the expected value.
+  - **GitHub Actions builds the release**, but **signing happens only in a tag-triggered job bound to a protected GitHub
+    Environment with a required reviewer**; pull-request jobs never see signing secrets, and a workflow lint test fails if
+    any job that references the `.p12` secret has a `pull_request` trigger (AC-912). The `.p12` and its password are
+    Environment secrets. Neither is ever committed or printed.
+  - **Credentials record: PENDING USER.** The earlier plan (a record on the user's Desktop) is withdrawn: the red-team
+    review reports that `~/Desktop` is iCloud-synced on this Mac (Finder `FXICloudDriveDesktop=1`, file-provider domain on
+    `~/Desktop`; not observed by the spec-writer in this session). Recommendation: `~/SentinelEye-release-credentials.md`,
+    mode 0600, outside iCloud-synced folders, or the Keychain / a password manager. Nothing is written until the user picks.
+  - **Release gate (rev 2):** creating the self-signed identity, adding repository secrets or Environments, tagging and
+    publishing each need the user's explicit go-ahead. Until then PLAN U-72 and U-73 are dry runs only (ad-hoc or throw-away
+    identity, `workflow_dispatch` on the branch, nothing uploaded to a release).
 - **Evidence:** SPIKE-3 (entitlement experiment, ad-hoc `flags=0x10002(adhoc,runtime)`, `TeamIdentifier=not set`, DMG verify
   VALID). Whether a self-signed stable identity keeps the Local Network and Keychain grants across updates is **not yet
   proven** and is a manual check (SPIKE-4 open item 5).
-- **Consequences:** The self-signed identity does not remove the Gatekeeper warning. The certificate's expiry and renewal
-  need a calendar note. Rotating the identity resets Keychain and TCC grants for users, so rotate rarely.
+- **Consequences:** The self-signed identity does not remove the Gatekeeper warning. Keychain items use the legacy
+  file-based keychain with an ACL bound to the app's designated requirement (D-18 and SPEC AC-234), because the
+  data-protection keychain needs an application identifier that a Team-ID-less identity may not provide (to verify, U-27).
+  The certificate's expiry and renewal need a calendar note. Rotating the identity resets Keychain and TCC grants for users, so rotate rarely.
 - **Parity IDs:** M-008, M-038, M-039 (grants and data survive updates); distribution rows in PARITY section M.
 
 ## D-10 Updates
@@ -276,12 +303,22 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   `sys.path`. Installed wheels are unsigned and load only because of `disable-library-validation` (D-04); numba would also
   need `com.apple.security.cs.allow-jit`. Option (a) widens the off-LAN exception, which needs the user's approval
   and an AGENTS.md update.
+  **Rev 2 hardening (red-team RT13), required if (a) is chosen:** the wheel manifest (names, URLs, SHA-256) is **embedded in
+  the signed app bundle**, not fetched; only wheels named in it install; an allow-list of top-level module names is
+  enforced; any wheel containing `sitecustomize.py`, `usercustomize.py` or a `.pth` file is rejected (these run at
+  interpreter start, so they would give code execution in every later backend start); the hash is verified **on the exact
+  file pip installs** (download into a private 0700 directory, hash, then `pip install --no-index --find-links <that dir>
+  --require-hashes`; no re-download and no time-of-check/time-of-use gap).
 - **Parity IDs:** F-082, F-127, F-150..F-152, F-171, R-027..R-033, E-010, S-029..S-034.
 
 ## D-12 Backend hooks and two fixes
 
-- **Status:** Decided as a plan. Each item lands **test-first as its own unit**. The `/docs` item below needs the user's
-  approval to touch `app/` (PARITY Q-16).
+- **Status:** Decided as a plan. Each item lands **test-first as its own unit**. **Rev 2 gating rule:** every change that
+  only the Mac app needs (exec quoting and launch form, docs closed, `0600` creation) is **gated on `SENTINEL_APP_SECRET`
+  being set** (checked through `appsecret.enabled()`), so `run.sh` and Docker are byte-for-byte unchanged and **no approval is
+  needed** for the Mac units. The "applies to everyone" version of each is a separate optional unit pending the user's
+  approval (STATUS "Checkpoint questions"). The mutual-authentication endpoint (D-18) is a seventh hook and exists only when
+  the secret is set.
 - **Context:** The Mac app needs a few backend seams. All are **opt-in environment variables that are unset under
   `run.sh` and Docker, so behaviour there is unchanged** (acceptance for each: `tools/test_auth_core.py`,
   `test_auth_http.py` and `test_ws_routes.py` pass unchanged, plus a new test for the hook).
@@ -300,7 +337,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
      the WebSocket handshake (`_ws_admit`), never logging the value, and that unset means behaviour is byte-for-byte unchanged.
   5. **go2rtc WebRTC bind:** `SENTINEL_WEBRTC_BIND` (or similar; PARITY E-P2, Q-4 decided) makes `webrtc.listen`
      `127.0.0.1:<port>` unless LAN is on. Today `:8555` binds all interfaces. Golden test of `render_config`.
-  - **Two fixes that apply to everyone** (they change `run.sh` and Docker behaviour):
+  - **Two fixes** (rev 2: default variant secret-gated; the everyone variant is optional and needs approval):
     - `go2rtc.source_for` must **quote exec paths that contain spaces** (bug found in SPIKE-3). It builds
       `exec:{sys.executable} {RELAY} ... --settings {SETTINGS_FILE}` unquoted. With the bundled go2rtc, unquoted
       `exec:/.../sp ace/x.sh` fails with `fork/exec /.../sp: no such file or directory`; `exec:"/.../sp ace/x.sh"` runs.
@@ -309,7 +346,8 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
     - `/docs`, `/redoc` and `/openapi.json` must **not be reachable by non-admins** (PARITY B-016). Rig evidence: a signed-in
       viewer received a 58-path OpenAPI listing including admin routes. **Proposed fix:** disable them
       (`docs_url=None`, `redoc_url=None`, `openapi_url=None` on `FastAPI(...)`, `server.py:92`). Nothing in `web/` calls them.
-      Needs the user's approval (affects `run.sh` and Docker users).
+      Needs the user's approval **only for the everyone variant** (affects `run.sh` and Docker users); the Mac app uses the
+      secret-gated variant.
 - **Evidence:** SPIKE-3 (hooks, quoting test, git finding); PARITY B-016 and E-section.
 - **Consequences:** Each unit adds a test; WebSocket routes keep `_ws_admit` and the allowlist in `tools/test_ws_routes.py`.
   New `/api/` routes, if any, need `ROUTE_ROLES` entries. These hooks are the only intended `app/` changes. Docs
@@ -330,12 +368,17 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
     **Chmod gaps (PARITY M-009):** `playback.db`, `exports/`, `thumbnails/` and `enhance/` are created with the default
     umask and are protected only by the 0700 directory; the acceptance test proves a second local user cannot read them.
     Whether to also chmod them in the backend is a backend unit to decide in the spec.
-  - **Mac-app-owned secrets** (the session token, the loopback app secret) go in the **Keychain**.
+  - **Mac-app-owned secrets.** The **session token** goes in the Keychain (legacy file-based keychain, ACL bound to the
+    designated requirement; read failure or more than 2 s means signed out, never a hang; D-09, SPEC AC-234). The
+    **loopback app secret is not in the Keychain**: it is generated per app launch, held in memory only and passed to the
+    guardian by environment (SPEC SEC-a). (An earlier revision of this entry said Keychain for both; that was wrong.)
   - **Known risk:** with Stream Encryption off, the `_main_h264` source is `ffmpeg:rtsp://<user>:<password>@...`
     (`go2rtc.py:29-31`), so the go2rtc-spawned ffmpeg very likely carries the recorder password in **`argv`, visible via `ps`**
-    to other local users (PARITY M-009; whether macOS 26 shows other users' arguments is to verify on the rig with
-    `ps -ww -o args`). The spec must evaluate moving it out of argv (config or environment instead of the URL, or routing the
-    transcode through the relay). PARITY Q-5 (Keychain for the recorder password) stays open.
+    (PARITY M-009). Rev 2 widens this: with go2rtc authentication on, go2rtc may also place the **derived go2rtc passwords**
+    in the argv of the `exec:` relay (`{output}` URL) and of its `ffmpeg:` sources. SPEC AC-015/AC-016 and PLAN U-14 therefore
+    scan `ps -ww -axo args` of **every descendant** for the DVR password and both derived passwords; if any appears and no
+    config, environment or file-descriptor mechanism exists to remove it, the unit stops and escalates. No exposure is
+    accepted. PARITY Q-5 (Keychain for the recorder password) stays open.
   - **Migration:** on first launch the app may offer to import an existing `./data` from a `run.sh` install. **It copies,
     never moves**, and warns that importing the signing key changes which installation signs exports (PARITY Q-11, still
     open in detail).
@@ -353,8 +396,14 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 - **Decision:** LAN access is **off by default** (uvicorn binds `127.0.0.1`). Enabling it **requires an admin account to
   exist and sign-in to be enforced** (the Mac app creates the first admin through `POST /api/auth/admin/users`, R-054).
   When enabled the backend binds `0.0.0.0` (or the chosen interface), go2rtc WebRTC follows (D-12 item 5), and the app
-  shows the LAN URL and a QR code for phones and TVs.
-- **Evidence:** PARITY M-005, M-006, M-010, R-054, F-140; SPIKE-3 (ports, bind addresses).
+  shows the LAN URL and a QR code for phones and TVs. **Rev 2:** the app also refuses to enable LAN unless the
+  docs-closed gate (H-5) is active, checked at run time by probing `/openapi.json` for 404 (red-team RT7); and the server
+  port is a **random loopback port while LAN is off, fixed at 18007 only while LAN is on** (RT5), so the stable port that
+  phones need is not a fixed squat target the rest of the time.
+- **Evidence (corrected in rev 2; the earlier "SPIKE-3 (ports, bind addresses)" is not supported, SPIKE-3 holds no bind
+  information):** `app/go2rtc.py:52-57` (`BASE_CONFIG`: `api` and `rtsp` listen on `127.0.0.1`, `webrtc` on `":{port}"` i.e.
+  all interfaces), `run.sh:15` (`HOST=${SENTINEL_HOST:-0.0.0.0}`, passed to uvicorn at `run.sh:316,333`), PARITY M-005, M-006,
+  M-010, R-054, F-140.
 - **Consequences:** Plain-HTTP LAN phones and TVs lose Playback (WebCodecs needs HTTPS or localhost); HTTPS on LAN is an open
   question (PARITY Q-8). `/docs` must be closed before LAN is usable (D-12). Trusted-network settings (F-145) interact
   with loopback and are specified in the SPEC.
@@ -363,8 +412,11 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 ## D-15 Target platform and toolchain
 
 - **Status:** Decided.
-- **Decision:** macOS 26.0+ (`LSMinimumSystemVersion` 26.0), Apple Silicon only, Xcode 27.3 with the Swift 6.4 toolchain,
-  project generated by **xcodegen** (Earmark pattern). Visual design is **Liquid Glass**, adapted from the tokens in
+- **Decision:** macOS 26.0+ (`LSMinimumSystemVersion` 26.0), Apple Silicon only, project generated by **xcodegen**
+  (Earmark pattern). Local toolchain: Xcode 27.3 with Swift 6.4 (as reported by the orchestrator, not verified by the
+  spec-writer). The hosted CI runner label and its Xcode version are **to verify in PLAN U-01** (fallback label `macos-26`);
+  the project is written to build with the older toolchain (Swift 6 language mode, tools version 6.0), and U-01 records
+  the output of `xcodebuild -version` and `swift --version` from the real runner. Visual design is **Liquid Glass**, adapted from the tokens in
   `docs/DESIGN.md`, and **respects Reduce Transparency, Reduce Motion and Increase Contrast**.
 - **Evidence:** All four spikes ran arm64, macOS 26 or later; SPIKE-1/2 use macOS 26 APIs only. The spikes used Swift 5
   language mode in places (SPIKE-2: "no strict-concurrency churn in a spike"), so Swift 6 strict concurrency is new work.
@@ -385,5 +437,58 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 - **Evidence:** SPIKE-2 (`swift test` 56/56, byte-identical case list vs `node tools/test_masterclock.mjs`), SPIKE-4
   (mechanism assertions caught bugs that outcome assertions hid).
 - **Consequences:** Tests assert only what a client can observe (PARITY W preamble: pre-accept closes appear as an HTTP 403).
-  Adding any dependency (mutmut, muter, dmgbuild) is "ask first" under AGENTS.md; they are pinned and used only in dev/CI.
+  Adding any dependency (mutmut, muter, dmgbuild, xcodegen) is "ask first" under AGENTS.md; they are pinned and used only in dev/CI.
+  **Rev 2 (CI feasibility):** GitHub-hosted macOS runners are virtual machines. Checks that need real hardware (VideoToolbox
+  encode, hardware decode, CPU envelopes, frame-timing thresholds, the 4-hour soak, the clean-Mac install, multi-display)
+  carry the tag **LO (LOCAL-ONLY)** in SPEC section 0.1, with the exact local command, and a CI fallback where one exists
+  (software encoder to scratch files only, fake decoder, shorter harness run). A Python test that needs macOS APIs, the
+  macOS go2rtc binary, `stat -f`, BSD `ps` flags or `select.kqueue` is named `tools/mac_it_*.py` so the ubuntu CI job
+  (which runs every `tools/test_*.py`) never sees it; a pure-Python fake may stay `test_*.py` and must not import them.
 - **Parity IDs:** all Verification columns.
+
+## D-17 New developer and CI dependencies: pins and licences
+
+- **Status:** Decided as a policy (rev 2). Each tool is "ask first" (AGENTS.md) and is not installed or committed until the
+  user approves it.
+- **Decision:** every tool is **pinned by exact version and SHA-256** (release archive, never `brew install <name>` on CI),
+  recorded with its licence in the unit that introduces it, and used only for development, CI or the release build; none
+  ships in the app. List:
+
+  | Tool | Used by | Licence | Pin |
+  |---|---|---|---|
+  | XcodeGen | U-01 (CI), U-21 | MIT | version and archive SHA-256 read from the upstream release page by U-01 and written into `mac/build/pins.env` and the workflow; **not invented here** |
+  | mutmut | M100 Python units | MIT (confirm in the unit) | exact version in `requirements-dev.txt` |
+  | muter or hand-made mutants | M100 Swift units | confirm in the unit | exact release |
+  | dmgbuild | U-72 | MIT (confirm in the unit) | exact version |
+  | PyAV build tools (pkg-config, Cython) | U-71, only with D-05 (a) | confirm in the unit | exact versions |
+
+- **Consequences:** an unpinned or unverified download in a workflow fails the workflow lint test (AC-912).
+
+## D-18 App-to-backend mutual authentication
+
+- **Status:** Decided (rev 2), from red-team findings RT1, RT2, RT4, RT5.
+- **Context:** The app sends the loopback app secret and the session cookie to whatever listens on the backend port. A
+  process that binds the port in a restart gap (or after a crash) would receive them and could answer `GET /api/auth/me` with
+  `{auth_enabled:false, via:"none", role:"admin"}`. A "check the listener's owner once before the first request" is
+  racy (the owner can change afterwards, and it must be repeated on every respawn).
+- **Decision:** a challenge-response **on every connection**, using an endpoint that exists only when `SENTINEL_APP_SECRET`
+  is set. The app sends a fresh 32-byte random nonce and **nothing else secret** (no cookie, no header, no password, no
+  body). The backend answers `HMAC-SHA256(key = app secret, msg = "sentinel-eye/app-hello/v1" || 0x00 || nonce || 0x00 ||
+  purpose)`. The app compares in constant time **on the same TCP connection** that then carries credentials. An unverified
+  reply of any kind (timeout, 404, wrong proof, a spoofed `me`) is a hard failure with a clear error, never a degraded
+  mode. The same applies to every WebSocket (a handshake immediately before each upgrade) and to every backend respawn.
+  The go2rtc RTSP listener cannot answer a handshake, so for RTSP the app uses **Digest authentication only (never Basic)**,
+  which never sends the password, plus a listener-owner check on every (re)connect; a forged-video risk remains if another
+  process wins the port inside the check window and is documented as residual (SPEC SEC-b item 4).
+- **Alternatives rejected:** (1) owner check before the first request (racy, see context); (2) a Unix-domain socket for the
+  app (uvicorn has `--uds`, but the same server must also listen on TCP for the LAN web UI and go2rtc's RTSP port is TCP
+  regardless, so it would add a second listener design for a partial gain; worth revisiting later, not in v1);
+  (3) the guardian pre-binding the listener (survives uvicorn restarts but not guardian restarts, and still needs
+  per-connection proof for the cookie).
+- **Evidence:** SPEC section 3 SEC-a2, `app/auth_api.py:58-71` (the no-accounts principal is `Principal(None,"Operator",
+  "admin","none")` for anyone), `app/auth_api.py:90` (the `PUBLIC` pattern is a static regular expression, so the new
+  route needs a deliberate, conditional entry).
+- **Consequences:** this adds **one `/api/` route that exists only when the secret is set** (so SPEC AC-904 and AC-224 change
+  from "no new route" to "one conditional route"), and the handshake must be domain-separated so it cannot be used as an
+  oracle for the go2rtc credentials, which are HMACs under the same secret (AC-021).
+- **Parity IDs:** M-008, M-011, M-004, E-P1.
