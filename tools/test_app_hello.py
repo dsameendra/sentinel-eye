@@ -169,7 +169,7 @@ PASS = []
 
 def check(name, ok, extra=""):
     PASS.append(bool(ok))
-    print(("PASS " if ok else "FAIL ") + name + (("  [%s]" % extra) if (extra and not ok) else ""))
+    print(("PASS " if ok else "FAIL ") + name + (("  [%s]" % (extra,)) if (extra and not ok) else ""))
 
 
 def run_child(secret, cases):
