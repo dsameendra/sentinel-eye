@@ -843,4 +843,4 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 
 ## Note: ffmpeg/ffprobe path overrides
 
-`SENTINEL_FFMPEG` and `SENTINEL_FFPROBE` (absolute paths, read by `app/binpath.py`) choose the ffmpeg and ffprobe the backend spawns; unset, the bare names resolve from `PATH` exactly as before. When `SENTINEL_FFMPEG` is set, the generated go2rtc config gains an `ffmpeg: bin:` block. An invalid value exits at import. Used by the macOS app to run its bundled binaries.
+`SENTINEL_FFMPEG` and `SENTINEL_FFPROBE` (absolute paths, read by `app/binpath.py`) choose the ffmpeg and ffprobe the backend spawns; unset, the bare names resolve from `PATH` exactly as before. When `SENTINEL_FFMPEG` is set, the generated go2rtc config gains an `ffmpeg: bin:` block. An invalid value exits at import. Used by the macOS app to run its bundled binaries. Set both variables together; the paths must not contain whitespace.

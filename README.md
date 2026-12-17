@@ -286,7 +286,7 @@ the browser itself refuses a CDN, a remote font or a request to another host.
 - **Optional:** `SENTINEL_FFMPEG` / `SENTINEL_FFPROBE` (absolute paths) make the backend use those binaries instead
   of `ffmpeg` / `ffprobe` from `PATH`, and point go2rtc at the same ffmpeg. Unset (the default) changes nothing.
   A set value that is not an absolute path to an executable stops the backend at startup. The macOS app uses this
-  to run its bundled copies.
+  to run its bundled copies. Set both variables together; the paths must not contain whitespace.
 - A Hikvision DVR/NVR or camera reachable over RTSP on your network
 
 ### `run.sh`: the whole lifecycle

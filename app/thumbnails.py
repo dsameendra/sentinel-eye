@@ -135,6 +135,11 @@ def _generate(event, connection_dict, playback_path_override, tz_offset_min):
         # -update 1: every decoded frame overwrites the image, so the file ends up holding the last one.
         subprocess.run([binpath.FFMPEG, "-y", "-v", "error", "-f", fmt, "-i", tmp, "-vf", "scale=320:-1", "-q:v", "5",
                         "-update", "1", str(out_path)], check=True, timeout=60)
+    except (subprocess.CalledProcessError, OSError) as e:
+        # server.py puts str(error) in the 503 body, and a CalledProcessError/FileNotFoundError text carries the
+        # ffmpeg path (the bundled app's location on the user's machine). The detail goes to the log only.
+        print(f"thumbnails: ffmpeg failed for event {event['id']}: {e}", flush=True)
+        raise RuntimeError("The converter could not make a thumbnail") from None
     finally:
         Path(tmp).unlink(missing_ok=True)
 
