@@ -1,0 +1,58 @@
+PASS a new clock is paused at its seek time
+PASS paused: time stands still
+PASS playing at 1x: T advances with wall time
+PASS a speed change rebases: no jump, then 4x
+PASS waiting (strict sync): T holds
+PASS released: carries on from where it held, not from where it would have been
+PASS pause freezes T
+PASS seek while paused moves T, stays paused
+PASS 1/8x
+PASS pause/play/setSpeed never move T by themselves
+PASS setWaiting is idempotent
+PASS frameAt: exact frame time
+PASS frameAt: between frames -> the earlier
+PASS frameAt: 1 ms early still counts as the frame (label rounding)
+PASS frameAt: before the first -> -1
+PASS frameAt: after the last -> the last
+PASS frameAt: empty
+PASS shownIndex: a first frame a moment after T (calibration scatter) is shown
+PASS shownIndex: but not one further off than GAP_S
+PASS stepTime: next frame
+PASS stepTime: previous frame
+PASS stepTime: from between frames steps from the one shown
+PASS stepTime: none past either end
+PASS two panes on one T stay within one frame interval of T and of each other  [0.0643]
+PASS state ok
+PASS state off (error)
+PASS state connecting (nothing yet)
+PASS state starved: its feed hasn't reached T
+PASS state decoding: the frame for T arrived, not decoded yet
+PASS state gap: its first frame is well after T
+PASS state gap: mid-stream recording hole
+PASS state: a feed that ended past T is not starved
+PASS state: an ended feed far behind T is a gap, not a wait
+PASS aheadWall: media ahead / speed
+PASS aheadWall: ended -> infinite, nothing -> 0
+PASS wait while any pane connects, starves or decodes
+PASS no wait for panes that are off or in a gap
+PASS hysteresis: once waiting, restart only with resumeAhead buffered everywhere
+PASS gapJump: every pane in a gap -> the earliest next footage
+PASS gapJump: not while any pane has a picture
+PASS niceAtLeast / niceAtMost
+PASS short of footage: fastest the budget allows  [{"hold":false,"scale":"4"}]
+PASS comfortably ahead: steady 2x the playing speed  [{"hold":false,"scale":"2"}]
+PASS far enough ahead: hold the feed
+PASS hysteresis: a held feed stays held until it falls below resumeBelow
+PASS ...then resumes
+PASS between boost and steady: keeps the current speed (no flapping)
+PASS 4 cameras at 4x: the feed is 4x (never above the budget, never below the playing speed)
+PASS slow playback: steady feed is still at least 1x
+PASS a feed above the budget is brought under it
+PASS too much data held: hold whatever the time
+PASS a viewer (1x only) is never asked to go faster
+PASS decodeAhead: at least 6 (the AI enhancer takes 5 either side)
+PASS decodeAhead: grows with speed, capped at 48
+PASS trimDecoded: keeps 5 behind and 6 ahead of the frame for T
+PASS skew: worst lag behind T and spread across panes
+
+56/56 passed

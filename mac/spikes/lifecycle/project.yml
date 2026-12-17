@@ -1,0 +1,34 @@
+name: LifecycleSpike
+options:
+  bundleIdPrefix: com.sentineleye.spike
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: YES
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_APP_SANDBOX: NO
+targets:
+  LifecycleSpike:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Lifecycle Spike
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "26.0"
+        NSPrincipalClass: NSApplication
+        NSLocalNetworkUsageDescription: "Sentinel Eye talks to your recorder and cameras on your local network."
+        NSBonjourServices: ["_sentinel-spike._tcp"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sentineleye.spike.lifecycle
+        GENERATE_INFOPLIST_FILE: NO
