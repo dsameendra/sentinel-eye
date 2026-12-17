@@ -16,6 +16,10 @@ Do not catch SystemExit around this import. A rejected value is popped before th
 child processes, which means a re-import after a caught SystemExit sees the variable unset and enabled()
 False. The Mac app's guardian always sets SENTINEL_APP_MODE=1, so such a re-import exits again instead.
 
+Limit of the pickle/copy refusal on Go2rtcCredentials: it stops accidental serialisation (logging, queues,
+caches). It is not a barrier against code already running in this process, which can register a copyreg
+reducer or read the slots directly. The threat model is a different local user or process, not in-process code.
+
 Nothing here logs, prints or exposes the secret or the derived passwords: the state lives in
 underscore names and the credentials object has a repr that leaves the passwords out.
 
@@ -69,7 +73,12 @@ if "_KEY" not in globals():
 
 
 class Go2rtcCredentials:
-    """User names and passwords for go2rtc's API and RTSP listeners; repr never shows passwords."""
+    """User names and passwords for go2rtc's API and RTSP listeners; repr never shows passwords.
+
+    Pickle and copy are refused to stop accidental serialisation (logging, queues, caches). That is not a
+    barrier against code already running in this process, which can register a copyreg reducer or read the
+    slots directly; the threat model is a different local user or process.
+    """
 
     __slots__ = ("api_user", "api_password", "rtsp_user", "rtsp_password")
 
