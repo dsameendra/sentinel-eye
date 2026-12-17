@@ -486,7 +486,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 
   | Tool | Used by | Why | Licence | Pin (filled by the unit) |
   |---|---|---|---|---|
-  | XcodeGen | U-01 (CI), U-21 | generate the Xcode project from `mac/project.yml` | MIT (confirm) | TO FILL by U-01: version and archive SHA-256 from the upstream release page, in `mac/build/pins.env` |
+  | XcodeGen | U-01 (CI), U-21 | generate the Xcode project from `mac/project.yml` | MIT | **2.49.1**, `https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip`, SHA-256 `85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b` (from a local download, equal to the digest GitHub shows for the asset); in `mac/build/pins.env`, verified in CI with `shasum -a 256 -c` |
   | mutmut | M100 and group Python units | mutation testing (D-16) | confirm | TO FILL: exact version in `requirements-dev.txt` |
   | muter (or hand-made mutants) | M100 and group Swift units | mutation testing (D-16) | confirm | TO FILL: exact release and archive SHA-256, or the patch-list script `mac/build/run-mutants.sh` |
   | dmgbuild | U-72 | build the DMG | confirm | TO FILL: exact version (and its wheel SHA-256) |
