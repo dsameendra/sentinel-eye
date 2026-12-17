@@ -101,6 +101,10 @@ So you know what to expect, and what to check:
   weights are downloaded once (on first use, or by an admin from Settings) from the models' own GitHub
   releases into `data/models`, and each file is checked against a SHA-256 pinned in
   `app/enhance_models.py` before it's used — a changed file is refused.
+  The macOS app has two further, narrow exceptions, both to this repository's GitHub Releases only: (1) its
+  Sparkle update check, which runs only after you consent and installs only updates carrying a valid EdDSA
+  signature, and (2) the optional AI enhancer's Python wheels, fetched only when an admin clicks Install and
+  accepted only if they match a SHA-256 manifest embedded in the signed app. Neither sends telemetry.
 - **Exports** are signed with an Ed25519 key that stays on the server; `verify.html` checks every file's
   hash and the signature offline.
 

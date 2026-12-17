@@ -1,7 +1,8 @@
 # Sentinel Eye for macOS: decision log
 
 ADR-style records. Status is **Decided** or **PENDING USER**. A PENDING entry states a recommendation but changes
-nothing until the user answers. Parity IDs refer to `docs/mac/PARITY.md`; evidence is in `docs/mac/spikes/`.
+nothing until the user answers. **The user answered the Phase 2 checkpoint on 2026-12-17** (quoted in the entries
+below as "user decision"); the only remaining PENDING item is the Phase 5 release go-ahead (D-09 item 3). Parity IDs refer to `docs/mac/PARITY.md`; evidence is in `docs/mac/spikes/`.
 Where this file and the code disagree, the code wins and this file gets fixed. Evidence figures are copied from the
 spike documents (measured on one Apple Silicon Mac against a synthetic rig; never the real recorder).
 
@@ -11,20 +12,22 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 | D-02 | Live transport and decode | Decided (real-DVR H.265 check is a manual user step) |
 | D-03 | Playback client | Decided (two follow-ups) |
 | D-04 | Bundling | Decided |
-| D-05 | PyAV bundles GPL libx264/libx265 | **PENDING USER** |
+| D-05 | PyAV bundles GPL libx264/libx265 | Decided 2026-12-17: (a) build PyAV from source against our LGPL ffmpeg |
 | D-06 | LGPL ffmpeg: no libx264 | Decided |
 | D-07 | Process lifecycle | Decided (start timeout to add) |
 | D-08 | Local Network permission | Decided (prompt behaviour is a manual check) |
-| D-09 | Signing and distribution | Decided in outline; **four sub-items PENDING USER** (credentials location, protected Environment, release go-ahead, identity creation) |
-| D-10 | Updates | **PENDING USER** |
-| D-11 | AI enhancer on Mac | **PENDING USER** |
-| D-12 | Backend hooks and two backend fixes | Decided (each is its own test-first unit). **Rev 2:** the Mac-needed fixes are gated on `SENTINEL_APP_SECRET` (no approval needed); the "applies to everyone" versions are separate optional units pending approval |
+| D-09 | Signing and distribution | Decided 2026-12-17 (credentials record location and protected Environment decided); **only the Phase 5 release go-ahead (identity creation, secrets, tag, publish) is still PENDING USER** |
+| D-10 | Updates | Decided 2026-12-17: built-in Sparkle updater (option b), Downer/Earmark pattern |
+| D-11 | AI enhancer on Mac | Decided 2026-12-17: (a) on-demand CI-built wheels, embedded pinned manifest, RT13 hardening |
+| D-12 | Backend hooks and two backend fixes | Decided (each is its own test-first unit). **Rev 2:** the Mac-needed fixes are gated on `SENTINEL_APP_SECRET`; the "applies to everyone" versions (U-80..U-90) were **approved 2026-12-17** as core units, still off the Mac critical path |
 | D-13 | Data and credentials | Decided (rev 2: app secret is memory-only; argv exposure is an experiment with a fail-closed default) |
 | D-14 | LAN access | Decided |
 | D-15 | Target platform and toolchain | Decided |
 | D-16 | Testing strategy | Decided (rev 2: LOCAL-ONLY tag for hardware-dependent checks) |
-| D-17 | New developer and CI dependencies: pins and licences | Decided as a policy; each tool is ask-first and its pin is recorded in the unit that adds it |
+| D-17 | New developer, CI and app dependencies: pins and licences | Decided 2026-12-17: **pre-approved** by the user's brief (pinned, justified, licence-checked); the register below is filled in by the unit that adds each tool |
 | D-18 | App-to-backend mutual authentication (port squatting) | Decided (rev 2, red-team RT1/RT2) |
+| D-19 | AirPlay / cast to a TV (replaces a Mac TV mode) | Decided 2026-12-17 as a requirement; mechanism is a spike (PLAN U-94) with a fail-closed fallback |
+| D-20 | Unit decisions recorded in Phase 3 (U-11 secret handling; CI toolchain fact) | Decided |
 
 ---
 
@@ -38,8 +41,8 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   access is on (D-14).
 - **Evidence:** Spike 1 (native live grid) and Spike 2 (native 4-camera playback) both worked with no web view; see
   D-02 and D-03.
-- **Consequences:** Every F-row needs a native implementation and test. Web-only items are N/A (NA list, still
-  pending approval, see STATUS). W-006 needs a native live player (D-02). `web/` is not modified by the Mac work.
+- **Consequences:** Every F-row needs a native implementation and test. Web-only items are N/A (NA list,
+  approved 2026-12-17). The Mac app is a **standalone** app with no missing functionality (SPEC section 0.4). W-006 needs a native live player (D-02). `web/` is not modified by the Mac work.
 - **Parity IDs:** all F-*; NA-001..NA-015; W-006; X-008, X-009; M-010.
 
 ## D-02 Live transport: RTSP client, VideoToolbox, one display layer per tile
@@ -155,7 +158,9 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 
 ## D-05 PyAV bundles GPL libx264 and libx265
 
-- **Status:** **PENDING USER.**
+- **Status:** **Decided 2026-12-17.** User decision: "(a) build PyAV from source against our LGPL ffmpeg." Options (b) and (c)
+  are rejected. PLAN U-71 is no longer "pending" and gates U-73 as a normal dependency. The build tools (pkg-config, Cython)
+  are pre-approved dependencies recorded in D-17 by U-71.
 - **Context:** The pinned `av==18.1.0` wheel is the only GPL component in the bundle: `av/.dylibs` (36 MB) carries
   libx264 (GPL-2+) and libx265 (GPL-2), configured with `--enable-version3 --enable-libx264 --enable-libx265`;
   `av.codec.Codec("libx264","w")` succeeds, so a GPL encoder is live. PyAV is used in **one** place:
@@ -169,7 +174,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
     first for export changes; the manifest format must not change). Saves about 43 MB uncompressed.
   - (c) Ship GPL and comply (source offer for the whole combination). Not recommended.
 - **Evidence:** SPIKE-3, "The PyAV problem" and "Sizes".
-- **Consequences:** Until decided, no public release can be cut. Whichever option is chosen, `tools/test_export.py` must
+- **Consequences:** No public release can be cut before U-71 lands. Whichever option is chosen, `tools/test_export.py` must
   keep passing and signed export manifests must still verify.
 - **Parity IDs:** F-080, F-081, F-104, R-021..R-026.
 
@@ -231,9 +236,9 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 
 ## D-09 Signing and distribution
 
-- **Status:** Decided in outline (rev 2). Four sub-items are **PENDING USER**: (1) where the signing-credentials record
-  lives, (2) creating the protected GitHub Environment, (3) the explicit go-ahead to create the identity, add repository
-  secrets, tag and publish (Phase 5 "approved"), (4) the clean-Mac test environment (STATUS "Checkpoint questions").
+- **Status:** Decided (rev 3, 2026-12-17). Of the four former sub-items, three are decided: (1) credentials record location,
+  (2) the protected GitHub Environment, (4) the clean-Mac test environment. **Only (3) stays PENDING USER**: the explicit
+  go-ahead to create the identity, add repository secrets, tag and publish (Phase 5 "approved", unchanged).
 - **Context:** Ad-hoc signing changes the designated requirement on every build. That breaks Keychain item access and
   TCC/Local Network grants across updates. Ad-hoc also has no Team ID, which is why library validation must be disabled
   (D-04). No Apple Developer ID is assumed.
@@ -251,12 +256,24 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
     Environment with a required reviewer**; pull-request jobs never see signing secrets, and a workflow lint test fails if
     any job that references the `.p12` secret has a `pull_request` trigger (AC-912). The `.p12` and its password are
     Environment secrets. Neither is ever committed or printed.
-  - **Credentials record: PENDING USER.** The earlier plan (a record on the user's Desktop) is withdrawn: the red-team
-    review reports that `~/Desktop` is iCloud-synced on this Mac (Finder `FXICloudDriveDesktop=1`, file-provider domain on
-    `~/Desktop`; not observed by the spec-writer in this session). Recommendation: `~/SentinelEye-release-credentials.md`,
-    mode 0600, outside iCloud-synced folders, or the Keychain / a password manager. Nothing is written until the user picks.
-  - **Release gate (rev 2):** creating the self-signed identity, adding repository secrets or Environments, tagging and
-    publishing each need the user's explicit go-ahead. Until then PLAN U-72 and U-73 are dry runs only (ad-hoc or throw-away
+  - **Credentials record: decided 2026-12-17.** User decision: the record lives at
+    **`~/Desktop/SentinelEye-release-credentials.md`**, mode 0600, and **the user accepts iCloud sync of it** (the red-team
+    review reported that `~/Desktop` is iCloud-synced on this Mac; not observed by the spec-writer). It contains: the
+    identity name, the certificate leaf SHA-256 and SHA-1 fingerprints, the `.p12` password, the Sparkle key account name
+    (`sentineleye`), the GitHub secret and Environment names, and recovery steps. **The `.p12` file itself is NOT stored on the
+    Desktop**: it lives only in the login Keychain and in the GitHub Environment secret. This supersedes the earlier
+    withdrawal of the Desktop plan; `sign.sh` therefore refuses to write **key material** (`.p12`, `.pem`, private keys,
+    the Sparkle private key) under `~/Desktop`, `~/Documents`, `~/Library/Mobile Documents` or any iCloud path, and writes the
+    credentials record only to exactly that one path (SPEC AC-905). The record is never committed, never printed and never
+    quoted in a report.
+  - **Protected Environment: decided 2026-12-17.** User decision: create the GitHub Environment **`release`** with required
+    reviewer `dsameendra` ("do what's needed"). PLAN U-73 creates it with `gh api` **when the release is approved** (Phase 5),
+    and the signing secrets (`.p12`, its password, the Sparkle EdDSA private key) are scoped to that Environment only, never
+    repository-level.
+  - **Clean-Mac smoke test: decided.** A fresh local macOS user account on this Mac (no VM).
+  - **Parity screenshots: decided.** Computer-use screenshots (no Screen Recording grant to the terminal).
+  - **Release gate (rev 2, unchanged):** creating the self-signed identity, adding repository secrets or Environments, tagging and
+    publishing each need the user's explicit Phase 5 "approved" (the approvals above say *what* to create, not *when*). Until then PLAN U-72 and U-73 are dry runs only (ad-hoc or throw-away
     identity, `workflow_dispatch` on the branch, nothing uploaded to a release).
 - **Evidence:** SPIKE-3 (entitlement experiment, ad-hoc `flags=0x10002(adhoc,runtime)`, `TeamIdentifier=not set`, DMG verify
   VALID). Whether a self-signed stable identity keeps the Local Network and Keychain grants across updates is **not yet
@@ -269,22 +286,35 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 
 ## D-10 Updates
 
-- **Status:** **PENDING USER.**
-- **Context:** AGENTS.md forbids off-LAN network calls, with one exception for pinned, checksum-verified model downloads.
-- **Options:**
-  - **(a) RECOMMENDED:** no built-in updater. A "Check for updates" menu item opens the GitHub releases page in the user's
-    browser. The app itself makes no off-LAN call.
-  - (b) Sparkle with automatic checks **off** and an opt-in setting. Enabling it adds an off-LAN call to the update feed
-    (an exception to the AGENTS.md rule that the user must approve), and an EdDSA update-signing key would be created
-    and must be guarded.
-- **Evidence:** AGENTS.md "Security rules", `SECURITY.md`.
-- **Consequences:** Under (a) updates need a manual DMG install, and the data dir survives it (D-13). Under (b) the CSP and
-  the "no network calls off the LAN" statement in the About text need an explicit exception.
+- **Status:** **Decided 2026-12-17: include a built-in updater, Sparkle (option b), Downer/Earmark pattern.** The user
+  approved this off-LAN call.
+- **Context:** AGENTS.md forbade off-LAN network calls except pinned model downloads. The AGENTS.md and SECURITY.md exception
+  text is written (PLAN U-96, done with this change).
+- **Decision (user decision, quoted):**
+  - Sparkle, **pinned to an exact version** via SPM (Earmark used 2.10.1; **verify the latest stable at implementation time
+    in U-93 and pin exactly**, with its licence recorded in D-17).
+  - `SUFeedURL` = `https://github.com/dsameendra/sentinel-eye/releases/latest/download/appcast.xml`.
+  - `SUPublicEDKey` from a **build variable** (never a literal in the repo); a dedicated EdDSA key in the Keychain under the
+    account **`sentineleye`**, separate from the Downer and Earmark keys.
+  - The appcast, the DMG and its `.sha256` are assets of the **same GitHub release**.
+  - Build-number guard against the **live appcast** (the new `CFBundleVersion` must be strictly greater than the one the live
+    appcast advertises) and **placeholder-key refusal** (the build fails if `SUPublicEDKey` is empty or a placeholder), as in
+    Downer's `make-dmg.sh`.
+  - A **"Check for Updates…"** menu item. Automatic checks use **Sparkle's standard first-run permission prompt** (the user
+    chooses); no check happens before the user answers.
+  - Sparkle's licence (MIT plus its bundled components) appears in the Licences window.
+- **Evidence:** AGENTS.md "Security rules", `SECURITY.md`, the user's answer.
+- **Consequences:** The app makes exactly one new kind of off-LAN request (the appcast fetch, and the DMG download if the user
+  accepts an update), only to GitHub Releases of this repository. The egress audit (AC-114), the entitlement/signing
+  checks (AC-123), the Licences (AC-125) and the release lint (AC-912) change accordingly; see SPEC section 9.2 and AC-920..AC-927.
+  The EdDSA private key never leaves the Keychain and the `release` Environment. Updates replace the app; the data dir survives
+  (D-13).
 - **Parity IDs:** M-* (About, version), F-014 (Help menu).
 
 ## D-11 AI enhancer on Mac
 
-- **Status:** **PENDING USER.** (PARITY Q-7.)
+- **Status:** **Decided 2026-12-17: (a) on-demand enhancer with CI-built wheels, embedded pinned manifest, RT13 hardening.**
+  (PARITY Q-7.) The AGENTS.md and SECURITY.md exception is written (PLAN U-96). Options (b) and (c) are rejected.
 - **Context:** The enhancer is native-backend only and is not shipped in the DMG. Measured with the bundled Python: the
   dependency set is about **228 MB to download and about 856 MB installed** (torch alone 524 MB). basicsr, facexlib,
   gfpgan and realesrgan are **source builds** with a local patch (`tools/install_enhance_deps.sh`), and a clean Mac has no
@@ -301,8 +331,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 - **Consequences:** All options keep the ENHANCED label and the always-kept original frame (AGENTS.md). Under (a), install with
   `-c requirements.txt` so `--target` does not shadow the pinned numpy, and put the enhancer site dir after the bundle's on
   `sys.path`. Installed wheels are unsigned and load only because of `disable-library-validation` (D-04); numba would also
-  need `com.apple.security.cs.allow-jit`. Option (a) widens the off-LAN exception, which needs the user's approval
-  and an AGENTS.md update.
+  need `com.apple.security.cs.allow-jit`. Option (a) widens the off-LAN exception (approved; AGENTS.md and SECURITY.md updated).
   **Rev 2 hardening (red-team RT13), required if (a) is chosen:** the wheel manifest (names, URLs, SHA-256) is **embedded in
   the signed app bundle**, not fetched; only wheels named in it install; an allow-list of top-level module names is
   enforced; any wheel containing `sitecustomize.py`, `usercustomize.py` or a `.pth` file is rejected (these run at
@@ -316,8 +345,8 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 - **Status:** Decided as a plan. Each item lands **test-first as its own unit**. **Rev 2 gating rule:** every change that
   only the Mac app needs (exec quoting and launch form, docs closed, `0600` creation) is **gated on `SENTINEL_APP_SECRET`
   being set** (checked through `appsecret.enabled()`), so `run.sh` and Docker are byte-for-byte unchanged and **no approval is
-  needed** for the Mac units. The "applies to everyone" version of each is a separate optional unit pending the user's
-  approval (STATUS "Checkpoint questions"). The mutual-authentication endpoint (D-18) is a seventh hook and exists only when
+  needed** for the Mac units. The "applies to everyone" version of each is a separate core unit (U-80..U-90), **approved by the user on 2026-12-17**
+  (including U-86, always-on go2rtc credentials for `run.sh` and Docker); they stay test-first, off the Mac critical path and serialised per file chain. The mutual-authentication endpoint (D-18) is a seventh hook and exists only when
   the secret is set.
 - **Context:** The Mac app needs a few backend seams. All are **opt-in environment variables that are unset under
   `run.sh` and Docker, so behaviour there is unchanged** (acceptance for each: `tools/test_auth_core.py`,
@@ -337,17 +366,16 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
      the WebSocket handshake (`_ws_admit`), never logging the value, and that unset means behaviour is byte-for-byte unchanged.
   5. **go2rtc WebRTC bind:** `SENTINEL_WEBRTC_BIND` (or similar; PARITY E-P2, Q-4 decided) makes `webrtc.listen`
      `127.0.0.1:<port>` unless LAN is on. Today `:8555` binds all interfaces. Golden test of `render_config`.
-  - **Two fixes** (rev 2: default variant secret-gated; the everyone variant is optional and needs approval):
+  - **Two fixes** (rev 2: default variant secret-gated; the everyone variant is a core unit, approved 2026-12-17):
     - `go2rtc.source_for` must **quote exec paths that contain spaces** (bug found in SPIKE-3). It builds
       `exec:{sys.executable} {RELAY} ... --settings {SETTINGS_FILE}` unquoted. With the bundled go2rtc, unquoted
       `exec:/.../sp ace/x.sh` fails with `fork/exec /.../sp: no such file or directory`; `exec:"/.../sp ace/x.sh"` runs.
       `~/Library/Application Support/SentinelEye` contains a space, so encrypted streams (the DVR case) would break.
       Identical behaviour for space-free paths.
     - `/docs`, `/redoc` and `/openapi.json` must **not be reachable by non-admins** (PARITY B-016). Rig evidence: a signed-in
-      viewer received a 58-path OpenAPI listing including admin routes. **Proposed fix:** disable them
+      viewer received a 58-path OpenAPI listing including admin routes. **Fix:** disable them
       (`docs_url=None`, `redoc_url=None`, `openapi_url=None` on `FastAPI(...)`, `server.py:92`). Nothing in `web/` calls them.
-      Needs the user's approval **only for the everyone variant** (affects `run.sh` and Docker users); the Mac app uses the
-      secret-gated variant.
+      The everyone variant (U-88; affects `run.sh` and Docker users) is **approved**; the Mac app uses the secret-gated variant.
 - **Evidence:** SPIKE-3 (hooks, quoting test, git finding); PARITY B-016 and E-section.
 - **Consequences:** Each unit adds a test; WebSocket routes keep `_ws_admit` and the allowlist in `tools/test_ws_routes.py`.
   New `/api/` routes, if any, need `ROUTE_ROLES` entries. These hooks are the only intended `app/` changes. Docs
@@ -414,9 +442,9 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 - **Status:** Decided.
 - **Decision:** macOS 26.0+ (`LSMinimumSystemVersion` 26.0), Apple Silicon only, project generated by **xcodegen**
   (Earmark pattern). Local toolchain: Xcode 27.3 with Swift 6.4 (as reported by the orchestrator, not verified by the
-  spec-writer). The hosted CI runner label and its Xcode version are **to verify in PLAN U-01** (fallback label `macos-26`);
-  the project is written to build with the older toolchain (Swift 6 language mode, tools version 6.0), and U-01 records
-  the output of `xcodebuild -version` and `swift --version` from the real runner. Visual design is **Liquid Glass**, adapted from the tokens in
+  spec-writer). **CI fact (U-01 CI log, 2026-12-17): the hosted runner is `macos-26` with Xcode 26.6 and Swift 6.3.3.**
+  The Swift code must therefore build with **Swift 6.3 and the macOS 26 SDK**; no Xcode 27 SDK-only API may be used, and the CI
+  build is the proof (Swift 6 language mode, tools version 6.0). Visual design is **Liquid Glass**, adapted from the tokens in
   `docs/DESIGN.md`, and **respects Reduce Transparency, Reduce Motion and Increase Contrast**.
 - **Evidence:** All four spikes ran arm64, macOS 26 or later; SPIKE-1/2 use macOS 26 APIs only. The spikes used Swift 5
   language mode in places (SPIKE-2: "no strict-concurrency churn in a spike"), so Swift 6 strict concurrency is new work.
@@ -437,7 +465,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 - **Evidence:** SPIKE-2 (`swift test` 56/56, byte-identical case list vs `node tools/test_masterclock.mjs`), SPIKE-4
   (mechanism assertions caught bugs that outcome assertions hid).
 - **Consequences:** Tests assert only what a client can observe (PARITY W preamble: pre-accept closes appear as an HTTP 403).
-  Adding any dependency (mutmut, muter, dmgbuild, xcodegen) is "ask first" under AGENTS.md; they are pinned and used only in dev/CI.
+  The dependencies (mutmut, muter, dmgbuild, xcodegen) are pre-approved by the user's brief (D-17); they are pinned and used only in dev/CI.
   **Rev 2 (CI feasibility):** GitHub-hosted macOS runners are virtual machines. Checks that need real hardware (VideoToolbox
   encode, hardware decode, CPU envelopes, frame-timing thresholds, the 4-hour soak, the clean-Mac install, multi-display)
   carry the tag **LO (LOCAL-ONLY)** in SPEC section 0.1, with the exact local command, and a CI fallback where one exists
@@ -446,23 +474,60 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   (which runs every `tools/test_*.py`) never sees it; a pure-Python fake may stay `test_*.py` and must not import them.
 - **Parity IDs:** all Verification columns.
 
-## D-17 New developer and CI dependencies: pins and licences
+## D-17 New developer, CI and app dependencies: pins and licences (dependency register)
 
-- **Status:** Decided as a policy (rev 2). Each tool is "ask first" (AGENTS.md) and is not installed or committed until the
-  user approves it.
+- **Status:** Decided (rev 3, 2026-12-17). The user's brief **authorises adding the dependencies the Mac app needs, provided
+  each is pinned, justified and licence-checked**. The former AGENTS.md "ask first" for these items (xcodegen, mutmut, muter,
+  dmgbuild, PyAV build tools, Sparkle) is therefore **pre-approved**. Anything not in the list below still needs the user.
 - **Decision:** every tool is **pinned by exact version and SHA-256** (release archive, never `brew install <name>` on CI),
-  recorded with its licence in the unit that introduces it, and used only for development, CI or the release build; none
-  ships in the app. List:
+  and the **unit that adds it fills in its row** (exact version, SHA-256, licence read from the upstream licence file, and one
+  line of justification). Until a unit fills a row, the value is `TO FILL` and nothing is invented here. Only Sparkle ships
+  in the app; the rest are development, CI or release-build tools.
 
-  | Tool | Used by | Licence | Pin |
-  |---|---|---|---|
-  | XcodeGen | U-01 (CI), U-21 | MIT | version and archive SHA-256 read from the upstream release page by U-01 and written into `mac/build/pins.env` and the workflow; **not invented here** |
-  | mutmut | M100 Python units | MIT (confirm in the unit) | exact version in `requirements-dev.txt` |
-  | muter or hand-made mutants | M100 Swift units | confirm in the unit | exact release |
-  | dmgbuild | U-72 | MIT (confirm in the unit) | exact version |
-  | PyAV build tools (pkg-config, Cython) | U-71, only with D-05 (a) | confirm in the unit | exact versions |
+  | Tool | Used by | Why | Licence | Pin (filled by the unit) |
+  |---|---|---|---|---|
+  | XcodeGen | U-01 (CI), U-21 | generate the Xcode project from `mac/project.yml` | MIT (confirm) | TO FILL by U-01: version and archive SHA-256 from the upstream release page, in `mac/build/pins.env` |
+  | mutmut | M100 and group Python units | mutation testing (D-16) | confirm | TO FILL: exact version in `requirements-dev.txt` |
+  | muter (or hand-made mutants) | M100 and group Swift units | mutation testing (D-16) | confirm | TO FILL: exact release and archive SHA-256, or the patch-list script `mac/build/run-mutants.sh` |
+  | dmgbuild | U-72 | build the DMG | confirm | TO FILL: exact version (and its wheel SHA-256) |
+  | pkg-config, Cython and other PyAV build tools | U-71 (D-05 (a)) | build PyAV against our LGPL ffmpeg | confirm | TO FILL: exact versions and SHA-256 |
+  | (other tools added later) | the adding unit | one line of why | licence read from the upstream file | TO FILL by the adding unit; add a row here in the same commit |
+  | **Sparkle** | U-93 (ships in the app, SPM) | updater (D-10) | MIT plus bundled components (confirm in the unit and list in the Licences window) | TO FILL: **latest stable at implementation time**, exact SPM version and revision (Earmark used 2.10.1; do not assume it) |
+  | Sparkle tools (`generate_appcast` / `sign_update`) | U-93, U-73 | sign the appcast with the `sentineleye` EdDSA key | same as Sparkle | TO FILL: from the pinned Sparkle release archive, SHA-256 verified |
 
-- **Consequences:** an unpinned or unverified download in a workflow fails the workflow lint test (AC-912).
+- **Consequences:** an unpinned or unverified download in a workflow fails the workflow lint test (AC-912). A unit that adds
+  a dependency edits only its own row of this table in the same commit.
+
+## D-20 Unit decisions recorded during Phase 3
+
+- **Status:** Decided (accepted by the orchestrator).
+- **U-11 (`app/appsecret.py`, test-author decisions):**
+  - The HMAC key is the **ASCII bytes of the 43-character secret string** (not the base64-decoded bytes).
+  - API: `appsecret.enabled()`, `appsecret.matches(value)` (constant time) and `appsecret.go2rtc_credentials()`.
+  - An empty value or one shorter than **32 characters** raises `SystemExit` with a **secret-free** message; the environment
+    variable is **popped from `os.environ` even then**.
+  - The module is imported **only under its flat name** (`import appsecret`), never as `app.appsecret`, so there is one copy of the state.
+- **Toolchain fact:** see D-15 (`macos-26`, Xcode 26.6, Swift 6.3.3).
+- **Parity IDs:** E-P1, Q-3, M-008.
+
+## D-19 AirPlay / cast to a TV
+
+- **Status:** Decided 2026-12-17 as a requirement. **The mechanism is not yet known**: PLAN U-94 is the discovery spike and
+  U-95 the implementation.
+- **Context:** The user stresses that the Mac app must be a **standalone** app with **no missing functionality**. A native
+  TV mode (the web's NA-012) is **not required** on the Mac. Instead the Mac app sends pictures to a TV **the native Mac way**.
+- **Decision (user decision):** new parity rows **M-043** "Send Live wall / focus view / Playback to a TV via AirPlay" and
+  **M-044** "AirPlay route picker in the toolbar". **Chromecast:** there is no macOS Cast SDK, so it is recorded **N/A with that
+  reason (NA-016)**, reopened only if U-94 finds a native path.
+- **Open technical question (U-94, spike):** can content rendered through `AVSampleBufferDisplayLayer` /
+  `AVSampleBufferVideoRenderer` be routed through `AVRoutePickerView` plus `AVSampleBufferRenderSynchronizer` to AirPlay on
+  macOS 26? **Fail-closed default (applies until U-94's output is shown):** full-screen presentation on an **AirPlay extended
+  display** using the existing M-030 "full screen on chosen display", with a toolbar button that opens the display / Screen
+  Mirroring picker. The spec's acceptance criteria (AC-940..AC-947) hold for either mechanism.
+- **Security:** AirPlay discovery is Bonjour on the LAN, so it needs no AGENTS.md exception. U-94 records whether it triggers the
+  Local Network prompt (D-08). Enhanced output stays labelled ENHANCED on the external screen (AGENTS.md AI provenance), and
+  roles are unchanged (a viewer cannot cast Playback or Events because the view itself is locked).
+- **Parity IDs:** M-043, M-044, NA-012, NA-016, M-029, M-030.
 
 ## D-18 App-to-backend mutual authentication
 
