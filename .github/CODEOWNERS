@@ -1,0 +1,3 @@
+# Changes to CI and the build pins need the owner's review.
+/.github/ @dsameendra
+/mac/build/ @dsameendra

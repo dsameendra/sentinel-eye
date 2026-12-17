@@ -1,0 +1,5 @@
+# Paths the macos CI job requires to exist (mac/build/check-ci-required.sh fails the job if one is missing).
+# Exact paths only, one per line; no patterns. Each later unit adds the paths it creates, in the same commit:
+# mac/project.yml, mac/SentinelCore/Package.swift, tools/fetch_go2rtc.sh, and so on. This is what stops the
+# hashFiles-guarded steps from silently skipping after the files were deleted or renamed.
+mac/build/pins.env
