@@ -41,6 +41,9 @@ def main(argv):
     if mode not in ("script", "module") or not target or "\0" in target:
         refuse("unknown mode or empty target")
 
+    # app/ goes on sys.path first: a module that lives there (flat, like `uvicorn --app-dir app`) must resolve in the
+    # find_spec check below, and the lookup for flat imports must beat everything else (-I already removed cwd and PYTHON*).
+    sys.path.insert(0, APP_DIR)
     if mode == "script":
         path = os.path.realpath(os.path.join(RESOURCES, target))
         if not inside_resources(path):
@@ -50,13 +53,11 @@ def main(argv):
     else:
         try:
             found = importlib.util.find_spec(target) is not None
-        except (ImportError, ValueError, AttributeError):
-            found = False
+        except Exception:      # find_spec imports parent packages, whose code can raise anything (RuntimeError, ...)
+            found = False      # one fixed line, never a traceback or the exception text (it may name paths)
         if not found:
             refuse("module not found")
 
-    # Lookups for flat imports go to app/ first, ahead of anything else (-I already removed cwd and PYTHON*).
-    sys.path.insert(0, APP_DIR)
     if mode == "script":
         sys.argv = [path] + rest
         runpy.run_path(path, run_name="__main__")

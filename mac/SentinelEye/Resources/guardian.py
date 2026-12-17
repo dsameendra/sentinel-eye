@@ -36,6 +36,22 @@ def build_child_env(environ):
     return env
 
 
+def _others_in_group(pgid):
+    """True while any live process other than us is in the group. killpg(pgid, 0) cannot be used: we are a member."""
+    me = os.getpid()
+    try:
+        ps = subprocess.Popen(["/bin/ps", "-axo", "pid=,pgid=,stat="], stdout=subprocess.PIPE, text=True)
+        out = ps.communicate(timeout=5)[0]
+    except (OSError, subprocess.SubprocessError):
+        return True      # cannot tell: wait out the grace period rather than kill early
+    skip = {str(me), str(ps.pid)}      # ps itself runs in our group
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 3 and f[1] == str(pgid) and f[0] not in skip and not f[2].startswith("Z"):
+            return True
+    return False
+
+
 def _usage(msg):
     sys.exit(f"guardian: {msg}")
 
@@ -79,7 +95,12 @@ def main(argv=None):
     os.environ.pop("SENTINEL_APP_SECRET", None)
 
     os.umask(0o077)      # everything the backend and its children create is 0600/0700
-    child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, env=child_env, close_fds=True)
+    try:
+        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, env=child_env, close_fds=True)
+    except OSError:
+        # One fixed line: the OSError text names the command path, which we do not echo. Only we are in the group.
+        print("guardian: cannot start backend", file=sys.stderr, flush=True)
+        sys.exit(1)
     reason = "running"
     try:
         kq.control([select.kevent(child.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
@@ -102,14 +123,18 @@ def main(argv=None):
             reason = "backend-exit"
     print(f"guardian: {reason}; tearing down group {pgid}", file=sys.stderr, flush=True)
 
-    if child.poll() is None:
-        try:
-            os.killpg(pgid, signal.SIGTERM)     # backend shuts go2rtc down itself; we ignore it via the no-op handler
-        except ProcessLookupError:
-            pass
-        end = time.time() + grace
-        while child.poll() is None and time.time() < end:
-            time.sleep(0.05)
+    # TERM goes to the whole group whether or not the backend is still running: a grandchild (go2rtc, ffmpeg) may need
+    # the grace period to finish a file after the backend itself already exited.
+    try:
+        os.killpg(pgid, signal.SIGTERM)     # we ignore it ourselves via the no-op handler
+    except ProcessLookupError:
+        pass
+    end = time.time() + grace
+    while time.time() < end:
+        child.poll()                        # reap the backend so it does not count as a member
+        if not _others_in_group(pgid):
+            break
+        time.sleep(0.05)
     # Sweep: anything still in the group (go2rtc after a backend SIGKILL, relays, ffmpeg) dies now. This also
     # kills us, which is intended: the supervisor treats guardian exit as "backend gone".
     os.killpg(pgid, signal.SIGKILL)
