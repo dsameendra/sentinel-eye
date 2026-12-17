@@ -102,7 +102,7 @@ CI runs every `tools/test_*.py` except `test_m0.py`, and the node suites listed 
 
 For UI work, use an isolated instance rather than the real recorder:
 
-- `tools/test_rig.sh start` runs a fake camera plus a scratch app on `:8081`.
+- `tools/test_rig.sh start` runs a fake camera plus a scratch app on `:8081`. Override with `RIG_DIR` and `RIG_*_PORT`; `RIG_DRY_RUN=1` prints the resolved dir and ports and does nothing. It only deletes a directory carrying its `.sentinel-rig` marker, stops only the pids it recorded, and refuses the real install's ports (8007, 1984, 8554, 8555).
 - `.venv/bin/python tools/pwa_preview.py` runs a synthetic UI with no writes.
 
 **Real-recorder scripts:** `tools/test_m0.py`, `tools/e2e_live.py`, `tools/e2e_real_settings.py`,

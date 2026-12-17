@@ -40,7 +40,7 @@ streams:
   cam_main: "ffmpeg:virtual?video=testsrc2&size=1920x1080&fps=15#video=h265"
 YAML
   nohup ./bin/go2rtc -config $RIG/fake.yaml > $RIG/fake.log 2>&1 &
-  echo "$! $(ps -p $! -o lstart= | sed 's/^ *//;s/ *$//')" > $RIG/fake.pid
+  echo "$! $(LC_ALL=C ps -p $! -o lstart= | sed 's/^ *//;s/ *$//')" > $RIG/fake.pid
   # settings for the scratch app: unencrypted, pointing at the fake camera (never at the real DVR)
   RIG_SETTINGS_OUT=$RIG/data/settings.json .venv/bin/python - <<'PY'
 import json, os
@@ -50,7 +50,7 @@ json.dump(dict(connection=dict(host="127.0.0.1",rtsp_port=int(os.environ["RIG_CA
 PY
   SENTINEL_DATA=$RIG/data SENTINEL_API_PORT=$RIG_GO2RTC_API_PORT SENTINEL_RTSP_PORT=$RIG_GO2RTC_RTSP_PORT SENTINEL_WEBRTC_PORT=$RIG_GO2RTC_WEBRTC_PORT \
     nohup .venv/bin/uvicorn --app-dir app server:app --host 127.0.0.1 --port $RIG_APP_PORT > $RIG/app.log 2>&1 &
-  echo "$! $(ps -p $! -o lstart= | sed 's/^ *//;s/ *$//')" > $RIG/app.pid
+  echo "$! $(LC_ALL=C ps -p $! -o lstart= | sed 's/^ *//;s/ *$//')" > $RIG/app.pid
   # Up when it answers, not after a guess: right after a stop the old ports can still be closing.
   for _ in {1..30}; do curl -fs -o /dev/null http://127.0.0.1:$RIG_APP_PORT/ && { echo "rig up: http://127.0.0.1:$RIG_APP_PORT"; exit 0; }; sleep 1; done
   echo "rig failed to start — $RIG/app.log:" >&2; tail -20 $RIG/app.log >&2; exit 1;;
@@ -67,6 +67,9 @@ stop)
   # and only while the pid still looks like ours. No name patterns, no kill-by-port: another rig or the real install
   # on similar command lines is never touched.
   [ -d "$RIG" ] || exit 0
+  if [ -z "$(find "$RIG" -maxdepth 1 -name '*.pid' 2>/dev/null)" ]; then
+    echo "rig: no pid files in $RIG; nothing to stop (a rig started before this version may still be running)"; exit 0
+  fi
   descendants() { ps -A -o pid=,ppid= | awk -v root="$1" '{p[$1]=$2} END{for(i in p){x=i;while(x in p){if(p[x]==root){print i;break};x=p[x]}}}'; }
   victims=()
   for spec in fake.pid:fake app.pid:app; do
@@ -77,7 +80,7 @@ stop)
     line=$(head -n 1 "$f"); pid=${line%% *}; rec=${line#* }
     case "$pid" in ""|*[!0-9]*) continue;; esac
     [ "$rec" != "$line" ] && [ -n "$rec" ] || continue
-    now=$(ps -p "$pid" -o lstart= 2>/dev/null | sed 's/^ *//;s/ *$//')
+    now=$(LC_ALL=C ps -p "$pid" -o lstart= 2>/dev/null | sed 's/^ *//;s/ *$//')
     [ -n "$now" ] && [ "$now" = "$rec" ] || continue
     # Whole argv tokens only (no substring matches): app = uvicorn, server:app, `--port <port>`; camera = `-config <dir>/fake.yaml`.
     ps -ww -p "$pid" -o command= 2>/dev/null | awk -v kind="$kind" -v port="$RIG_APP_PORT" -v cfg="$RIG/fake.yaml" '
