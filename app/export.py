@@ -38,6 +38,7 @@ import datetime
 import fractions
 import hashlib
 import json
+import os
 import queue
 import re
 import shutil
@@ -144,8 +145,15 @@ _RECORDER_RETRY_S = 600
 
 
 def app_version():
-    """`git describe` of this checkout, once per process; "unknown" without git or a repository (Docker)."""
+    """`git describe` of this checkout, once per process; "unknown" without git or a repository (Docker).
+
+    SENTINEL_VERSION overrides it (the Mac app sets it: on a clean Mac /usr/bin/git is a stub that opens the
+    Command Line Tools installer). Without a .git directory git is not run at all, which is what Docker got anyway."""
     global _app_version
+    if _app_version is None and os.environ.get("SENTINEL_VERSION"):
+        _app_version = os.environ["SENTINEL_VERSION"]
+    elif _app_version is None and not (ROOT / ".git").exists():
+        _app_version = "unknown"
     if _app_version is None:
         try:
             r = subprocess.run(["git", "-C", str(ROOT), "describe", "--always", "--dirty", "--tags"],
