@@ -282,11 +282,11 @@ the browser itself refuses a CDN, a remote font or a request to another host.
 - **Docker** (the default): Docker Engine with the Compose plugin on Linux, or Docker Desktop on macOS with
   host networking enabled (Settings > Resources > Network). The image bundles Python, ffmpeg and go2rtc.
 - **Or native** (`--native`): Python 3 and ffmpeg (`brew install ffmpeg` on macOS). Built and tested on
+  macOS; native Linux (x86_64/arm64) is supported by `run.sh` but hasn't been verified yet.
 - **Optional:** `SENTINEL_FFMPEG` / `SENTINEL_FFPROBE` (absolute paths) make the backend use those binaries instead
   of `ffmpeg` / `ffprobe` from `PATH`, and point go2rtc at the same ffmpeg. Unset (the default) changes nothing.
   A set value that is not an absolute path to an executable stops the backend at startup. The macOS app uses this
   to run its bundled copies.
-  macOS; native Linux (x86_64/arm64) is supported by `run.sh` but hasn't been verified yet.
 - A Hikvision DVR/NVR or camera reachable over RTSP on your network
 
 ### `run.sh`: the whole lifecycle
