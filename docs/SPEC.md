@@ -846,5 +846,4 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 `app/appsecret.py` handles `SENTINEL_APP_SECRET`, which only the macOS app sets (see `docs/mac/SPEC.md` SEC-a, SEC-b).
 It is read once at import and popped from `os.environ`; `enabled()` reports whether it was set, `matches()` compares a
 presented value in constant time, and `go2rtc_credentials()` derives the go2rtc API and RTSP credentials with
-HMAC-SHA256 over fixed labels. It is unset under `run.sh` and Docker, so nothing changes there. An empty value (`SENTINEL_APP_SECRET=` with nothing) or one under 32
-characters stops the backend at start-up.
+HMAC-SHA256 over fixed labels. It is unset under `run.sh` and Docker, so nothing changes there. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed).

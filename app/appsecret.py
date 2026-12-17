@@ -7,9 +7,10 @@ straight away, so child processes (ffmpeg, go2rtc, anything spawned later) never
 removal also happens when the value is rejected as too short, so a bad secret is not left lying
 in the environment either.
 
-Import this module only by its flat name `appsecret`, once per process (no reload, alias or re-import):
-the variable is popped at first import, so a second import would see it unset and enabled() would be
-False. That is the fail-open direction for the no-accounts gate that relies on enabled().
+Import this module only by its flat name `appsecret`; any other name raises ImportError. The variable is
+popped at first import, so a second copy would see it unset and enabled() would be False, the fail-open
+direction for the no-accounts gate. A reload keeps the key already loaded. The secret must match
+[A-Za-z0-9_-]{32,}. SENTINEL_APP_MODE (not secret, not popped) set without a secret stops the backend.
 
 Nothing here logs, prints or exposes the secret or the derived passwords: the state lives in
 underscore names and the credentials object has a repr that leaves the passwords out.
@@ -23,9 +24,18 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import sys
 
+if __name__ != "appsecret":
+    # Why: the secret is popped at first import, so a second copy of this module under another name
+    # (app.appsecret, an alias) would find the variable gone and report enabled() False, which is the
+    # fail-open direction for the no-accounts gate.
+    raise ImportError("import this module as `appsecret` (flat name), never under another name")
+
 _VAR = "SENTINEL_APP_SECRET"
+_MODE_VAR = "SENTINEL_APP_MODE"  # not secret, not popped: says "the Mac app started me"
+_ALPHABET = re.compile(r"[A-Za-z0-9_-]{32,}")  # base64url of >= 24 random bytes; nothing else
 _MIN_LEN = 32  # a 32-byte random secret is 43 base64url chars; below 32 chars is not enough entropy
 _USER = "sentinel"
 _API_LABEL = "sentinel-eye/go2rtc-api/v1"
@@ -36,18 +46,22 @@ def _load():
     # pop first: the variable must leave the environment even when we then refuse to start
     raw = os.environ.pop(_VAR, None)
     if raw is None:
+        if os.environ.get(_MODE_VAR):
+            # app mode without a secret must fail closed, never run as an unprotected plain backend
+            sys.exit(f"{_MODE_VAR} is set but {_VAR} is missing")
         return None
-    try:
-        key = raw.encode("ascii")
-    except UnicodeEncodeError:
-        key = b""
-    if len(key) < _MIN_LEN:
+    # fullmatch, not match/$: "$" would let a trailing newline through
+    if not _ALPHABET.fullmatch(raw):
         # deliberately says nothing about the value itself
-        sys.exit(f"{_VAR} is set but is not a valid secret (need at least {_MIN_LEN} ASCII characters)")
-    return key
+        sys.exit(f"{_VAR} is set but is not a valid secret "
+                 f"(need at least {_MIN_LEN} characters from A-Z a-z 0-9 - _)")
+    return raw.encode("ascii")
 
 
-_KEY = _load()
+# importlib.reload re-executes this file in the same module dict; the variable is gone by then, so keep
+# the key already loaded instead of silently turning the gate off.
+if "_KEY" not in globals():
+    _KEY = _load()
 
 
 class Go2rtcCredentials:
@@ -60,6 +74,12 @@ class Go2rtcCredentials:
         self.api_password = api_password
         self.rtsp_user = rtsp_user
         self.rtsp_password = rtsp_password
+
+    def _refuse(self, *args, **kwargs):
+        raise TypeError("Go2rtcCredentials holds passwords and cannot be pickled or copied")
+
+    # pickle (every protocol), copy and deepcopy would all put the passwords somewhere unmanaged
+    __reduce__ = __reduce_ex__ = __getstate__ = __copy__ = __deepcopy__ = _refuse
 
     def __repr__(self):
         return f"Go2rtcCredentials(api_user={self.api_user!r}, rtsp_user={self.rtsp_user!r}, passwords=<hidden>)"
@@ -76,12 +96,13 @@ def matches(value):
     """Constant-time check of a presented secret (str or bytes); anything else, or unset, is False."""
     if _KEY is None:
         return False
-    if isinstance(value, str):
+    # exact types: a subclass can override encode() or comparison and lie about its content
+    if type(value) is str:
         try:
             value = value.encode("ascii")
         except UnicodeEncodeError:
             return False  # the secret is ASCII, so a non-ASCII candidate can never match
-    elif not isinstance(value, bytes):
+    elif type(value) is not bytes:
         return False
     return bool(hmac.compare_digest(_KEY, value))
 
