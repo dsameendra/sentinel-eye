@@ -2,7 +2,7 @@
 cookie, and the /api/auth/* endpoints. Storage and the security primitives live in auth.py.
 
 With no accounts every request is an admin principal (via="none"), so routes never special-case "auth off"."""
-import base64, math, re
+import base64, ipaddress, math, re
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+import appsecret
 import auth
 
 COOKIE = "se_session"
@@ -55,9 +56,49 @@ def ip_of(conn) -> str:
     return auth.client_ip(peer(conn), conn.headers, auth.get_config()["trusted_proxies"])
 
 
+def _is_loopback(host: str) -> bool:
+    """True for 127.0.0.0/8, ::1 and IPv4-mapped loopback. An unparsable peer is not loopback, so today's
+    bypass logic applies to it (that logic still refuses proxy headers)."""
+    try:
+        a = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    a = getattr(a, "ipv4_mapped", None) or a      # ::ffff:127.0.0.1 is still this machine
+    return a.is_loopback
+
+
+# Defence in depth for the app path only: a local tunnel that learned the secret could still leave its own
+# forwarding marks on a request. Kept off auth.PROXY_HEADERS so run.sh/Docker reverse-proxy behaviour is unchanged.
+_APP_EXTRA_PROXY = ("x-original-forwarded-for", "x-cluster-client-ip", "fastly-client-ip", "forwarded-for", "via")
+
+
+def _has_proxy_marks(conn) -> bool:
+    for k in conn.headers.keys():
+        k = k.lower()
+        if k in auth.PROXY_HEADERS or k in _APP_EXTRA_PROXY or k.startswith("x-forwarded-"):
+            return True
+    return False
+
+
+def _app_header_ok(conn) -> bool:
+    """True only for exactly one X-Sentinel-App header whose value is the app secret. A repeated header is
+    refused outright (never "first wins"), and anything appsecret.matches() rejects is a non-match."""
+    vals = conn.headers.getlist("x-sentinel-app")
+    return len(vals) == 1 and appsecret.matches(vals[0])
+
+
 def principal_for(conn) -> Principal:
-    """For a Request or a WebSocket: session cookie, else network bypass, else anonymous."""
+    """For a Request or a WebSocket: session cookie, else network bypass, else anonymous.
+
+    With the macOS app's secret set (appsecret.enabled(), docs/mac/SPEC.md SEC-a) the "no accounts" admin goes
+    only to a request carrying the matching X-Sentinel-App header and no proxy headers; bypass_cidrs never
+    apply to a loopback peer. With the secret unset this is exactly the old behaviour."""
+    app_mode = appsecret.enabled()
     if not auth.enabled():
+        if not app_mode:
+            return Principal(None, "Operator", "admin", "none")
+        if _has_proxy_marks(conn) or not _app_header_ok(conn):
+            return Principal(None, "", "", "anon")
         return Principal(None, "Operator", "admin", "none")
     token = conn.cookies.get(COOKIE)
     if token:
@@ -65,7 +106,11 @@ def principal_for(conn) -> Principal:
         if got:
             s, u = got
             return Principal(u["id"], u["username"], u["role"], "session", s, u)
-    role = auth.bypass_role(peer(conn), conn.headers, auth.get_config())
+    # bypass_cidrs containing 127.0.0.1 must not reopen the no-accounts hole (SEC-a, Trusted networks)
+    if app_mode and _is_loopback(peer(conn)):
+        role = None
+    else:
+        role = auth.bypass_role(peer(conn), conn.headers, auth.get_config())
     if role:
         return Principal(None, f"lan-{role}", role, "bypass")
     return Principal(None, "", "", "anon")
