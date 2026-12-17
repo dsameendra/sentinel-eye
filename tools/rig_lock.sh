@@ -8,7 +8,14 @@ LOCK="${SENTINEL_RIG_LOCK:-${TMPDIR:-/tmp}/sentinel-rig.lock}"
 LOCK="${LOCK%/}"
 
 holder() { cat "$LOCK/pid" 2>/dev/null | tr -d '[:space:]'; }
-alive()  { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+# EPERM (a live process we may not signal, e.g. pid 1) counts as alive; only "No such process" is dead.
+alive()  {
+  local out
+  [ -n "$1" ] || return 1
+  out=$(kill -0 "$1" 2>&1) && return 0
+  case "$out" in *"ot permitted"*) return 0;; esac
+  return 1
+}
 
 acquire() {
   local tries pid
@@ -51,7 +58,12 @@ acquire() {
 
 case "$1" in
 acquire) acquire; exit $?;;
-release) rm -rf "$LOCK"; exit 0;;
+release)
+  [ -d "$LOCK" ] || exit 0
+  pid=$(holder)
+  # Only the holder (the caller whose pid is recorded) may release.
+  if [ "$pid" != "$PPID" ]; then echo "rig lock: held by pid ${pid:-?}, not by caller $PPID; not releasing" >&2; exit 1; fi
+  rm -rf "$LOCK"; exit 0;;
 status)
   pid=$(holder)
   if alive "$pid"; then echo "held by pid $pid"; exit 0; fi

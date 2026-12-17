@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 SCENARIOS = ("none", "anon-noaccounts", "anon-accounts", "viewer", "operator", "admin", "admin-limited",
              "device-viewer", "bypass-viewer")
+MAX_BODY = 1024 * 1024   # a request body above this answers 413 unread
 HELLO_LABEL = b"sentinel-eye/app-hello/v1\0"
 
 
@@ -107,7 +108,14 @@ def make_handler(state: State):
 
         def serve(self):
             u = urlparse(self.path)
-            n = int(self.headers.get("Content-Length") or 0)
+            cl = (self.headers.get("Content-Length") or "0").strip()
+            if not (cl.isascii() and cl.isdigit()):
+                self.close_connection = True
+                return self.send_json(400, {"detail": "Bad Content-Length"}, {"Connection": "close"})
+            n = int(cl)
+            if n > MAX_BODY:   # answered without reading the body
+                self.close_connection = True
+                return self.send_json(413, {"detail": "Request too large"}, {"Connection": "close"})
             raw = self.rfile.read(n) if n else b""
             try:
                 body = json.loads(raw) if raw else None

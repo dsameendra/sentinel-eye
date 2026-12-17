@@ -12,3 +12,16 @@
 : "${RIG_GO2RTC_WEBRTC_PORT:=8665}"
 export RIG_DIR RIG_APP_PORT RIG_CAM_API_PORT RIG_CAM_RTSP_PORT RIG_CAM_WEBRTC_PORT \
        RIG_GO2RTC_API_PORT RIG_GO2RTC_RTSP_PORT RIG_GO2RTC_WEBRTC_PORT
+
+# Never let a test rig take the real install's ports (8007 app, 1984/8554/8555 go2rtc).
+for _rig_var in RIG_APP_PORT RIG_CAM_API_PORT RIG_CAM_RTSP_PORT RIG_CAM_WEBRTC_PORT \
+                RIG_GO2RTC_API_PORT RIG_GO2RTC_RTSP_PORT RIG_GO2RTC_WEBRTC_PORT; do
+  eval "_rig_val=\${$_rig_var:-}"
+  case "$_rig_val" in
+    8007|1984|8554|8555)
+      echo "rig_env: $_rig_var=$_rig_val is a real-install port (8007, 1984, 8554, 8555); pick another" >&2
+      unset _rig_var _rig_val
+      return 1 2>/dev/null || exit 1;;
+  esac
+done
+unset _rig_var _rig_val

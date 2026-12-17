@@ -8,15 +8,29 @@
 # RIG_DRY_RUN=1 prints the resolved dir and ports and does nothing else.
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:$PATH"
-source tools/rig_env.sh
-RIG=$RIG_DIR
+source tools/rig_env.sh || exit 1
+RIG=${RIG_DIR%/}
+[ -n "$RIG" ] || { echo "test_rig: refusing RIG_DIR=/" >&2; exit 1; }
+# RIG_DIR safety: absolute, not $HOME, and an existing directory must carry the .sentinel-rig marker (the legacy default
+# /tmp/sentinel-rig predates it and gets one on start). Only a marked (or new) directory is ever deleted.
+case "$RIG" in
+  /*) ;;
+  *) echo "test_rig: RIG_DIR must be an absolute path, got '$RIG'" >&2; exit 1;;
+esac
+if [ "$RIG" = "${HOME%/}" ]; then echo "test_rig: refusing RIG_DIR=\$HOME" >&2; exit 1; fi
+if [ -e "$RIG" ] || [ -L "$RIG" ]; then
+  if [ -L "$RIG" ] || [ ! -d "$RIG" ]; then echo "test_rig: RIG_DIR $RIG is not a plain directory" >&2; exit 1; fi
+  if [ ! -f "$RIG/.sentinel-rig" ] && [ "$RIG" != /tmp/sentinel-rig ]; then
+    echo "test_rig: $RIG exists but has no .sentinel-rig marker; refusing to touch it" >&2; exit 1
+  fi
+fi
 if [ -n "$RIG_DRY_RUN" ]; then
   echo "rig dry run ($1): dir=$RIG app_port=$RIG_APP_PORT cam_api_port=$RIG_CAM_API_PORT cam_rtsp_port=$RIG_CAM_RTSP_PORT cam_webrtc_port=$RIG_CAM_WEBRTC_PORT go2rtc_api_port=$RIG_GO2RTC_API_PORT go2rtc_rtsp_port=$RIG_GO2RTC_RTSP_PORT go2rtc_webrtc_port=$RIG_GO2RTC_WEBRTC_PORT"
   exit 0
 fi
 case "$1" in
 start)
-  "$0" stop >/dev/null 2>&1; rm -rf "$RIG"; mkdir -p $RIG/data
+  "$0" stop >/dev/null 2>&1; rm -rf "$RIG"; mkdir -p $RIG/data; : > "$RIG/.sentinel-rig"
   cat > $RIG/fake.yaml <<YAML
 api: {listen: "127.0.0.1:$RIG_CAM_API_PORT"}
 rtsp: {listen: "127.0.0.1:$RIG_CAM_RTSP_PORT"}
@@ -25,7 +39,8 @@ streams:
   cam_sub: "ffmpeg:virtual?video=testsrc&size=960x480&fps=12#video=h264"
   cam_main: "ffmpeg:virtual?video=testsrc2&size=1920x1080&fps=15#video=h265"
 YAML
-  (nohup ./bin/go2rtc -config $RIG/fake.yaml > $RIG/fake.log 2>&1 &)
+  nohup ./bin/go2rtc -config $RIG/fake.yaml > $RIG/fake.log 2>&1 &
+  echo $! > $RIG/fake.pid
   # settings for the scratch app: unencrypted, pointing at the fake camera (never at the real DVR)
   RIG_SETTINGS_OUT=$RIG/data/settings.json .venv/bin/python - <<'PY'
 import json, os
@@ -33,8 +48,9 @@ chans=[dict(id=f"t{i}",channel=i,name=f"Fake {c}",enabled=True,sub_fps="auto",ma
 json.dump(dict(connection=dict(host="127.0.0.1",rtsp_port=int(os.environ["RIG_CAM_RTSP_PORT"]),http_port=80,username="u",password="p",encrypted=False,key=""),
   channels=chans,display=dict(layout="3x3",quality="auto",main_codec="h264",fit="contain",rotate_seconds=0,theme="auto",order=[c["id"] for c in chans])),open(os.environ["RIG_SETTINGS_OUT"],"w"))
 PY
-  (SENTINEL_DATA=$RIG/data SENTINEL_API_PORT=$RIG_GO2RTC_API_PORT SENTINEL_RTSP_PORT=$RIG_GO2RTC_RTSP_PORT SENTINEL_WEBRTC_PORT=$RIG_GO2RTC_WEBRTC_PORT \
-    nohup .venv/bin/uvicorn --app-dir app server:app --host 127.0.0.1 --port $RIG_APP_PORT > $RIG/app.log 2>&1 &)
+  SENTINEL_DATA=$RIG/data SENTINEL_API_PORT=$RIG_GO2RTC_API_PORT SENTINEL_RTSP_PORT=$RIG_GO2RTC_RTSP_PORT SENTINEL_WEBRTC_PORT=$RIG_GO2RTC_WEBRTC_PORT \
+    nohup .venv/bin/uvicorn --app-dir app server:app --host 127.0.0.1 --port $RIG_APP_PORT > $RIG/app.log 2>&1 &
+  echo $! > $RIG/app.pid
   # Up when it answers, not after a guess: right after a stop the old ports can still be closing.
   for _ in {1..30}; do curl -fs -o /dev/null http://127.0.0.1:$RIG_APP_PORT/ && { echo "rig up: http://127.0.0.1:$RIG_APP_PORT"; exit 0; }; sleep 1; done
   echo "rig failed to start — $RIG/app.log:" >&2; tail -20 $RIG/app.log >&2; exit 1;;
@@ -47,8 +63,26 @@ serve)
   SENTINEL_DATA=$RIG/data SENTINEL_API_PORT=$RIG_GO2RTC_API_PORT SENTINEL_RTSP_PORT=$RIG_GO2RTC_RTSP_PORT SENTINEL_WEBRTC_PORT=$RIG_GO2RTC_WEBRTC_PORT \
     .venv/bin/uvicorn --app-dir app server:app --host 127.0.0.1 --port $RIG_APP_PORT;;
 stop)
-  # Port-aware: only this rig's app (its port) and go2rtc processes (its dir), so a second rig survives.
-  pkill -f "[u]vicorn --app-dir app server:app --host 127.0.0.1 --port $RIG_APP_PORT\$"; pkill -f "[g]o2rtc -config $RIG/"
-  pkill -f "[b]in/go2rtc -config $RIG/"; true;;
+  # Kills ONLY the pids this rig recorded in $RIG/*.pid (plus their descendants, e.g. the app's own go2rtc and relays),
+  # and only while the pid still looks like ours. No name patterns, no kill-by-port: another rig or the real install
+  # on similar command lines is never touched.
+  [ -d "$RIG" ] || exit 0
+  descendants() { ps -A -o pid=,ppid= | awk -v root="$1" '{p[$1]=$2} END{for(i in p){x=i;while(x in p){if(p[x]==root){print i;break};x=p[x]}}}'; }
+  victims=()
+  for spec in fake.pid:"$RIG/fake.yaml" app.pid:"--port $RIG_APP_PORT"; do
+    f=$RIG/${spec%%:*}; want=${spec#*:}
+    [ -f "$f" ] || continue
+    pid=$(<"$f"); case "$pid" in ""|*[!0-9]*) continue;; esac
+    cmd=$(ps -p "$pid" -o command= 2>/dev/null) || continue
+    [[ "$cmd" == *"$want"* ]] || continue
+    victims+=($pid $(descendants $pid))
+  done
+  for pid in $victims; do kill $pid 2>/dev/null; done
+  for _ in {1..20}; do
+    left=0; for pid in $victims; do kill -0 $pid 2>/dev/null && left=1; done
+    [ $left = 0 ] && break; sleep 0.25
+  done
+  for pid in $victims; do kill -0 $pid 2>/dev/null && kill -9 $pid 2>/dev/null; done
+  rm -f "$RIG/fake.pid" "$RIG/app.pid"; true;;
 *) echo "usage: $0 start|serve|stop";;
 esac
