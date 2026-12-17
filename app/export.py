@@ -49,6 +49,7 @@ from pathlib import Path
 
 import av
 
+import binpath
 import coverage
 import db
 import hikrelay as h
@@ -417,7 +418,7 @@ def _probe_dimensions(sample_au, codec="hevc"):
         f.write(sample_au)
         tmp = f.name
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-f", fmt, "-i", tmp,
+        r = subprocess.run([binpath.FFPROBE, "-v", "error", "-f", fmt, "-i", tmp,
                             "-show_entries", "stream=width,height", "-of", "json"],
                            capture_output=True, text=True, timeout=10)
         info = (json.loads(r.stdout or "{}").get("streams") or [{}])[0]

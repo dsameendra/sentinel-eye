@@ -841,6 +841,9 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 | ML enhancement mistaken for evidence | Mandatory "ENHANCED" tagging, original always exported alongside, L1 (non-hallucinating) is the default for anything evidentiary |
 | Accounts/HTTPS add a new attack surface on a LAN device | Self-signed cert acceptable for LAN use; password hashing, no default credentials, audit log from day one |
 
+## Note: ffmpeg/ffprobe path overrides
+
+`SENTINEL_FFMPEG` and `SENTINEL_FFPROBE` (absolute paths, read by `app/binpath.py`) choose the ffmpeg and ffprobe the backend spawns; unset, the bare names resolve from `PATH` exactly as before. When `SENTINEL_FFMPEG` is set, the generated go2rtc config gains an `ffmpeg: bin:` block. An invalid value exits at import. Used by the macOS app to run its bundled binaries. Set both variables together; the paths must not contain whitespace.
 ## App secret (macOS app)
 
 `app/appsecret.py` handles `SENTINEL_APP_SECRET`, which only the macOS app sets (see `docs/mac/SPEC.md` SEC-a, SEC-b).

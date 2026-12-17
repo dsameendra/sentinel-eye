@@ -9,6 +9,8 @@ H.265 decoder already failed on this DVR's stream once (VideoToolbox), and a sta
 """
 import glob, os, subprocess, sys
 
+from binpath import FFMPEG
+
 ENGINES = ("videotoolbox", "nvenc", "vaapi", "v4l2m2m", "cpu")
 RESOLVED = "SENTINEL_HWACCEL_RESOLVED"   # "engine" or "engine:device", set by export()
 
@@ -26,7 +28,7 @@ _GO2RTC = {"videotoolbox": "#hardware", "nvenc": "#hardware=cuda", "vaapi": "#ha
 
 
 def encoder_args(engine, device=None):
-    """ffmpeg arguments for one engine: `pre` goes before -i, `vf` is appended to the filter chain, `codec` after."""
+    """The ffmpeg arguments for one engine: `pre` goes before -i, `vf` is appended to the filter chain, `codec` after."""
     # device is None here only if SENTINEL_HWACCEL_RESOLVED was set externally to bare "vaapi" (this
     # module's own detect()/export() cycle never produces that combination on its own) — degrade to no
     # -vaapi_device argument instead of putting a None into the ffmpeg command line, which would raise a
@@ -48,7 +50,7 @@ def works(engine, device=None, run=subprocess.run):
     """A real test encode of a few synthetic frames: an encoder being compiled into ffmpeg says nothing about
     whether the GPU, its driver, or access to /dev/dri are actually there."""
     a = encoder_args(engine, device)
-    cmd = (["ffmpeg", "-v", "error", "-hide_banner"] + a["pre"] +
+    cmd = ([FFMPEG, "-v", "error", "-hide_banner"] + a["pre"] +
            ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-frames:v", "5"] +
            (["-vf", ",".join(a["vf"])] if a["vf"] else []) + a["codec"] + ["-f", "null", "-"])
     try:

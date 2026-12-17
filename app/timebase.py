@@ -17,6 +17,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
+import binpath
 import isapi
 import hikrelay as h
 
@@ -68,7 +69,7 @@ def _decode_frames(conn, path, seconds=6):
     if not stamps:
         return []
     r = subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", client.codec, "-i", "-",
+        [binpath.FFMPEG, "-v", "error", "-f", client.codec, "-i", "-",
          "-vf", f"crop={OSD_BOX[2]}:{OSD_BOX[3]}:{OSD_BOX[0]}:{OSD_BOX[1]},format=gray",
          "-f", "rawvideo", "-"],
         input=bytes(blob), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
