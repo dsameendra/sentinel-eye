@@ -1,0 +1,39 @@
+{
+  "description": "Shared by tools/test_app_secret.py (Python) and the Swift Go2rtcCredentials tests. Derivation: key = the ASCII bytes of the 43-character secret string exactly as carried in SENTINEL_APP_SECRET (NOT base64-decoded); password = base64url (RFC 4648 section 5 alphabet, no '=' padding) of HMAC-SHA256(key, label as UTF-8), first 43 characters; user is the literal 'sentinel' for both listeners.",
+  "algorithm": "HMAC-SHA256",
+  "key_encoding": "ascii bytes of the secret string",
+  "output_encoding": "base64url, no padding, first 43 characters",
+  "api_label": "sentinel-eye/go2rtc-api/v1",
+  "rtsp_label": "sentinel-eye/go2rtc-rtsp/v1",
+  "user": "sentinel",
+  "password_length": 43,
+  "vectors": [
+    {
+      "name": "v1-contains-dash-and-underscore",
+      "note": "both derived passwords contain '-' and '_' so a standard-base64 mutant fails",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "api_user": "sentinel",
+      "api_password": "sQ-hDA4nuA52gV1teFJvl9Q26_YWWItorG8lAHnS_bc",
+      "rtsp_user": "sentinel",
+      "rtsp_password": "aLhvG9Kid_7X9hJ8R6JCZJJEiQIvLt1TfR1K-yz5DLM"
+    },
+    {
+      "name": "v2-secret-contains-dash",
+      "note": "second secret, also exercises both alphabet characters",
+      "secret": "Bg0UGyIpMDc-RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N8",
+      "api_user": "sentinel",
+      "api_password": "I-02jMtLJ_EfEhZcGmwR1OOtsPq16gKVntfsZAoGdA0",
+      "rtsp_user": "sentinel",
+      "rtsp_password": "GfvB25TOfGtB-Ugfs_f-M0AE7ZNlGzalILrUdGelehg"
+    },
+    {
+      "name": "v3-one-char-changed-from-v1",
+      "note": "last character of v1 changed: both passwords must differ from v1",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09p",
+      "api_user": "sentinel",
+      "api_password": "YKwyE6R_-in7Jesq7fYs_OARRxnf6xXDt1DuKTtfw3Q",
+      "rtsp_user": "sentinel",
+      "rtsp_password": "gfLFrQ2xt_ENldTiyOOiDMvTEK6QzuKU4swuX01Teqk"
+    }
+  ]
+}
