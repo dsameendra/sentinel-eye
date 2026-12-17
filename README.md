@@ -645,6 +645,8 @@ clock calibration.
 (`app/appsecret.py`) reads it once at start-up, removes it from the environment so child processes never see it,
 and derives the go2rtc credentials from it. It is never logged. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed). `run.sh` and Docker never set it, so for them nothing changes.
 
+When the secret is set, the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off and answer 404 to everyone. With it unset they are served as before.
+
 ## Contributing
 
 This started as a tool built for my own needs — my own Hikvision NVR, on my own Mac — so there's a lot of

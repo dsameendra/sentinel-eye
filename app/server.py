@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
 import auth
+import appsecret
 import auth_api
 import coverage
 import db
@@ -89,7 +90,9 @@ async def lifespan(app):
     p.stop()
 
 
-app = FastAPI(title="Sentinel Eye", lifespan=lifespan)
+# Why: the API docs are closed (404) when the macOS app started this backend (H-5); unset keeps FastAPI's defaults.
+_DOCS = {"docs_url": None, "redoc_url": None, "openapi_url": None} if appsecret.enabled() else {}
+app = FastAPI(title="Sentinel Eye", lifespan=lifespan, **_DOCS)
 app.middleware("http")(auth_api.gate)
 
 
