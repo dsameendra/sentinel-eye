@@ -1,0 +1,49 @@
+common footage window: T0+12.9 .. T0+359.9 s
+seek 0 (playing 1x) to T0+154.797: locked after 11.60 s
+  mid-play pause held T: true
+seek 1 (paused) to T0+47.725: locked after 10.40 s
+  paused seek landing: T=47.725 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+  paused 1 s: picture and T frozen: true
+  step +2 -1 landing: T=47.592 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+seek 2 (playing 2x) to T0+301.447: locked after 11.73 s
+seek 3 (paused) to T0+210.222: locked after 7.35 s
+  paused seek landing: T=210.222 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+  paused 1 s: picture and T frozen: true
+  step +2 -1 landing: T=210.138 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+seek 4 (playing 4x) to T0+172.769: locked after 7.32 s
+  mid-play pause held T: true
+seek 5 (paused) to T0+114.500: locked after 5.48 s
+  paused seek landing: T=114.500 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+  paused 1 s: picture and T frozen: true
+  step +2 -1 landing: T=114.398 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+seek 6 (playing 0.5x) to T0+177.221: locked after 6.32 s
+seek 7 (paused) to T0+137.073: locked after 8.58 s
+  paused seek landing: T=137.073 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+  paused 1 s: picture and T frozen: true
+  step +2 -1 landing: T=137.003 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+seek 8 (playing 1x) to T0+81.442: locked after 5.85 s
+  mid-play pause held T: true
+seek 9 (paused) to T0+161.488: locked after 4.94 s
+  paused seek landing: T=161.488 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+  paused 1 s: picture and T frozen: true
+  step +2 -1 landing: T=161.402 landed on the requested frame in all 4 panes (oracle mismatches: 0)
+seeks: 10, pauses: 8, landings on the requested frame: 10/10
+resources: app CPU 32% of one core (36.5 cpu-s / 113.5 s), VTDecoderXPCService CPU 15% of one core (17.4 cpu-s), app+decoder 47%, RSS avg 210 MB max 252 MB, machine-wide busy 18.2% of 11 cores
+time to lock after a seek/connect: n=15 median 5.85 s max 11.73 s
+== chaos 1x decoder=auto ==
+ticks measured: 6806 over 113.5 s (all-4-ok ticks: 2188, clock running: 1383, waiting: 2566, paused: 2857)
+ticks with a pane off (error/closed; must be 0): 0
+clock running while a pane was not ok (strict sync, must be 0): 0
+frame choice vs file-index oracle on all-ok ticks (must be 0 mismatches): 0 of 8752 pane-ticks
+burnt-in barcode vs delivered label on all-ok ticks: 0 mismatches of 8752
+max lag of a pane behind T per channel (ms; own interval ms): ch1 79.3 (66.7), ch2 82.5 (66.7), ch3 80.6 (66.7), ch4 97.8 (83.3)
+min lag per channel (ms; negative = ahead of T by label rounding): ch1 -2.0, ch2 -1.9, ch3 -2.0, ch4 -1.9
+worst lag / own frame interval: 1.238; pane-ticks lagging more than interval + 20 ms jitter: 0
+worst lag / the actual spacing to that frame's successor (must be < 1): 0.980
+max spread across the 4 shown frames: 89.9 ms (largest frame interval 83.3 ms) = 1.08 intervals
+effective speed (media s / wall s while playing, waits included): 0.06x
+spread vs the largest real label gap (103.0 ms): within
+RESULT chaos 1x decoder=auto: PASS
+
+decoders: ch1: hevc hw=HW sessions=1 | ch2: hevc hw=HW sessions=1 | ch3: h264 hw=HW sessions=1 | ch4: hevc hw=HW sessions=1
+per pane: presented 1996/3677/2876/2124, received 4786/6735/5316/4100, decode errors 0/0/0/0, feed holds 7/3/6/5, refused speeds 0/0/0/0; barcode checks 10673, bad 0

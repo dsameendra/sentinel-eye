@@ -52,3 +52,9 @@ AGENTS.override.md
 
 # macOS / iCloud conflict duplicates
 * 2.*
+
+# Mac bundling spike build output (downloads, ffmpeg build, .app)
+mac/spikes/bundling/build/
+
+# Local git worktrees created by agent sessions.
+.claude/worktrees/
