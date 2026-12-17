@@ -144,8 +144,13 @@ user asks.
   (`app/server.py`), and the new path must be added to the allowlist in `tools/test_ws_routes.py`.
 - **Viewers never see recorder credentials.** `GET /api/settings` redacts the connection for non-admins,
   and any new settings or status payload must do the same.
-- **No network calls off the LAN:** no telemetry, CDNs, cloud APIs or remote fonts. Model downloads are the
-  only exception, and they are pinned and checksum-verified (`app/enhance_models.py`).
+- **No network calls off the LAN:** no telemetry, CDNs, cloud APIs or remote fonts. The only exceptions are:
+  1. model downloads, pinned and checksum-verified (`app/enhance_models.py`);
+  2. the macOS app's Sparkle update check against this repo's GitHub Releases (`appcast.xml`), made only after
+     the user consents and verified with an EdDSA signature (`docs/mac/SPEC.md` section 9.2);
+  3. the macOS app's on-demand enhancer wheels from this repo's GitHub Releases, installed only when an admin
+     clicks Install, pinned by a manifest embedded in the signed app with SHA-256 (`docs/mac/SPEC.md` section 9.3).
+
   The server's Content-Security-Policy (`_content_security_policy` in `app/server.py`) enforces this in the
   browser: everything is same-origin, scripts are our own files plus the one hashed inline bootstrap in the
   HTML pages. Don't add inline event handlers, `eval`, or anything loaded from another host
@@ -220,7 +225,7 @@ When reviewing a change, flag:
 - a new `/api/` route without a deliberate `ROUTE_ROLES` entry
 - a new WebSocket route without `_ws_admit` and a `tools/test_ws_routes.py` update
 - recorder credentials reachable by non-admins
-- any frontend build tooling, framework or npm dependency, or any off-LAN network call
+- any frontend build tooling, framework or npm dependency, or any off-LAN network call outside the three listed exceptions
 - cached shell changes without a matching shell-revision bump in all three places
 - AI output missing the ENHANCED label or the original frame
 - an export path that re-encodes or skips signing
