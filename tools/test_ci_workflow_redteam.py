@@ -97,9 +97,9 @@ def main():
         r = run_script(["mac/a.txt", "tools/c.py"], ["mac/a.txt", "tools/c.py"])
         check("all listed paths present -> exit 0", r.returncode == 0, f"rc={r.returncode}")
         r = run_script([], [], list_text="")
-        check("empty list -> exit 0", r.returncode == 0, f"rc={r.returncode}")
+        check("empty list -> exit 1", r.returncode == 1, f"rc={r.returncode}")
         r = run_script([], [], list_text="# only\n\n   # comments\n")
-        check("comments/blank only -> exit 0", r.returncode == 0, f"rc={r.returncode}")
+        check("comments/blank only -> exit 1", r.returncode == 1, f"rc={r.returncode}")
         r = run_script([], ["mac/a.txt"], list_text="# note\nmac/a.txt\n# mac/ghost.txt\n")
         check("commented-out path is ignored", r.returncode == 0, f"rc={r.returncode}")
     else:
@@ -111,8 +111,9 @@ def main():
     t = job.get("timeout-minutes")
     check("macos job timeout-minutes <= 60", isinstance(t, int) and 0 < t <= 60, f"got {t!r}")
     conc = job.get("concurrency") or wf.get("concurrency")
-    check("concurrency with cancel-in-progress: true",
-          isinstance(conc, dict) and conc.get("cancel-in-progress") is True, f"got {conc!r}")
+    check("concurrency cancel-in-progress only for pull_request",
+          isinstance(conc, dict) and conc.get("cancel-in-progress") == "${{ github.event_name == 'pull_request' }}",
+          f"got {conc!r}")
 
     # 3. secrets / triggers / id-token
     check("no \\bsecrets\\b in ci.yml", not re.search(r"\bsecrets\b", text))

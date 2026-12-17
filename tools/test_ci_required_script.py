@@ -50,7 +50,7 @@ check("no trailing newline, last line missing -> exit 1", r.returncode == 1, f"r
 check("no trailing newline -> names the last path", "mac/last-missing.txt" in r.stderr, r.stderr.strip())
 
 r = run("mac/SentinelCore\n", dirs=["mac/SentinelCore"])
-check("existing directory counts as present -> exit 0", r.returncode == 0, f"rc={r.returncode} {r.stderr.strip()}")
+check("existing directory is not a regular file -> exit 1", r.returncode == 1, f"rc={r.returncode} {r.stderr.strip()}")
 
 wf = yaml.safe_load(open(CI))
 macos = next((j for j in wf["jobs"].values() if str(j.get("runs-on", "")).startswith("macos")), {})
