@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+import binpath
 import coverage
 import db
 import hikrelay as h
@@ -132,7 +133,7 @@ def _generate(event, connection_dict, playback_path_override, tz_offset_min):
         tmp = f.name
     try:
         # -update 1: every decoded frame overwrites the image, so the file ends up holding the last one.
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", fmt, "-i", tmp, "-vf", "scale=320:-1", "-q:v", "5",
+        subprocess.run([binpath.FFMPEG, "-y", "-v", "error", "-f", fmt, "-i", tmp, "-vf", "scale=320:-1", "-q:v", "5",
                         "-update", "1", str(out_path)], check=True, timeout=60)
     finally:
         Path(tmp).unlink(missing_ok=True)

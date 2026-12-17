@@ -2,6 +2,7 @@
 import json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
+import binpath
 import hwaccel
 from settings import DATA, ROOT, SETTINGS_FILE, Settings, channel_zero_channel
 
@@ -62,7 +63,9 @@ log:
 
 def render_config(s: Settings) -> str:
     """go2rtc only accepts exec: sources from its config file (not its API), so we generate the file."""
-    lines = [BASE_CONFIG, "streams:"]
+    # Only when the Mac app bundles its own ffmpeg: go2rtc's ffmpeg: sources would otherwise look for one on PATH.
+    ffmpeg_bin = f"ffmpeg:\n  bin: {json.dumps(binpath.FFMPEG)}\n" if os.environ.get("SENTINEL_FFMPEG") else ""
+    lines = [BASE_CONFIG + ffmpeg_bin, "streams:"]
     streams = desired_streams(s)
     if not streams:
         lines[-1] = "streams: {}"

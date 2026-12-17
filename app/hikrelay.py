@@ -15,6 +15,7 @@ import argparse, base64, hashlib, json, os, re, signal, socket, statistics, stru
 import xml.etree.ElementTree as ET
 from Crypto.Cipher import AES
 
+import binpath
 import hwaccel
 import isapi
 import recorder_guard
@@ -450,14 +451,14 @@ def fmt_fps(fps):
 # --------------------------------------------------------------------------- ffmpeg helpers
 
 def ffmpeg_push_cmd(codec, fps, out, transcode=False):
-    """ffmpeg reads bare Annex-B from stdin, which carries no timestamps, so we stamp the frames ourselves.
+    """The ffmpeg process reads bare Annex-B from stdin, which carries no timestamps, so we stamp the frames ourselves.
 
     Raw H.265 ignores -framerate (it always assumes 30 fps), which made HD play at double speed. So:
       copy path      : `setts` bitstream filter numbers every packet from the measured fps
       transcode path : `setpts` renumbers decoded frames, `-r` fixes the output rate
     No -fflags nobuffer / -flags low_delay either: they make ffmpeg's raw H.265 parser output nothing."""
     f = fmt_fps(fps)
-    cmd = ["ffmpeg", "-v", os.environ.get("HIKRELAY_FFLOG", "error")]
+    cmd = [binpath.FFMPEG, "-v", os.environ.get("HIKRELAY_FFLOG", "error")]
     enc = hwaccel.encoder_args(*hwaccel.current()) if transcode else None
     if enc:
         cmd += enc["pre"]
@@ -551,7 +552,7 @@ def run_stream(conn, path, out, fps_override=None, transcode=False):
             else:
                 ff.stdin.write(START + nal)  # unbuffered: a buffered pipe stalls ffmpeg on quiet channels
         if ff is not None and ff.poll() is not None:
-            raise RelayError("ffmpeg exited")
+            raise RelayError("the ffmpeg process exited")
 
 
 def probe(conn, path, seconds=8):
@@ -574,10 +575,10 @@ def probe(conn, path, seconds=8):
             f.write(b"".join(START + n for n in nals))
             tmp = f.name
         try:
-            r = subprocess.run(["ffprobe", "-v", "error", "-f", client.codec, "-show_entries",
+            r = subprocess.run([binpath.FFPROBE, "-v", "error", "-f", client.codec, "-show_entries",
                                 "stream=width,height", "-of", "json", tmp], capture_output=True, text=True, timeout=20)
             info = (json.loads(r.stdout or "{}").get("streams") or [{}])[0]
-            d = subprocess.run(["ffmpeg", "-v", "error", "-f", client.codec, "-i", tmp, "-frames:v", "8",
+            d = subprocess.run([binpath.FFMPEG, "-v", "error", "-f", client.codec, "-i", tmp, "-frames:v", "8",
                                 "-f", "null", "-"], capture_output=True, text=True, timeout=30)
             decode_errors = len([l for l in d.stderr.splitlines() if l.strip() and "missing picture in access unit" not in l])
         finally:

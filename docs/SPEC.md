@@ -840,3 +840,7 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 | Alarm-log noise/cap (line-crossing up to ~480/day on one channel) | Per-day + hourly-split queries; merge-if-close in the UI; section 6 gives a lower-noise DVR config option |
 | ML enhancement mistaken for evidence | Mandatory "ENHANCED" tagging, original always exported alongside, L1 (non-hallucinating) is the default for anything evidentiary |
 | Accounts/HTTPS add a new attack surface on a LAN device | Self-signed cert acceptable for LAN use; password hashing, no default credentials, audit log from day one |
+
+## Note: ffmpeg/ffprobe path overrides
+
+`SENTINEL_FFMPEG` and `SENTINEL_FFPROBE` (absolute paths, read by `app/binpath.py`) choose the ffmpeg and ffprobe the backend spawns; unset, the bare names resolve from `PATH` exactly as before. When `SENTINEL_FFMPEG` is set, the generated go2rtc config gains an `ffmpeg: bin:` block. An invalid value exits at import. Used by the macOS app to run its bundled binaries.
