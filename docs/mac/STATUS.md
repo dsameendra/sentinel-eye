@@ -37,11 +37,27 @@ Dependencies the Mac app needs (xcodegen, mutmut, muter, dmgbuild, PyAV build to
 
 | Unit | PR | State |
 |---|---|---|
-| U-01 CI | #16 | Review APPROVED, CI green. Mutation and red-team pending. CI fact: runner `macos-26`, Xcode 26.6, Swift 6.3.3 |
-| U-04 `SENTINEL_FFMPEG`/`SENTINEL_FFPROBE` | #18 | Review fixes pushed. Mutation and red-team pending |
-| U-11 `appsecret.py` | #17 | Review APPROVED, fixes pushed. Runner gate, mutation (M100) and red-team pending. Decisions in DECISIONS D-20 |
+| U-01 CI | #16 | **MERGED to `macapp` 2026-12-17** after all gates (evidence below). CI fact: runner `macos-26`, Xcode 26.6, Swift 6.3.3 |
+| U-11 `appsecret.py` | #17 | **MERGED to `macapp` 2026-12-17** after all gates (evidence below). Decisions in DECISIONS D-20 |
+| U-04 `SENTINEL_FFMPEG`/`SENTINEL_FFPROBE` | #18 | **MERGED to `macapp` 2026-12-17** after all gates (evidence below) |
+| U-02, U-06, U-10, U-12 | n/a | **In progress**: tests being written |
 
-Tests of U-01, U-04 and U-11 are frozen on their branches (`docs/mac/FROZEN.md`).
+Gate evidence per merged unit (as reported by the orchestrator; not re-run by the spec-writer):
+
+| Unit | Review | Mutation | Red-team | Notes |
+|---|---|---|---|---|
+| U-01 | APPROVED twice | 35/35, then 65/65, then 22/22 on the strict script after test additions | 1 HIGH and 2 MEDIUM fixed; recheck LOW fixed | Had a logged frozen-test change (see `docs/mac/FROZEN.md`) |
+| U-11 | APPROVED twice | 100% of non-equivalent mutants. Equivalents: codec-name case; `rstrip`/slice of a 44-char base64 | 2 MEDIUM and 2 LOW fixed | The in-process `copyreg` limit is documented; no behaviour test is possible (reason recorded) |
+| U-04 | APPROVED three times | 15/15 on `binpath`; hand-made thumbnails mutants all killed after tests were added | HIGH (whitespace path breaks go2rtc) and MEDIUM (`TimeoutExpired` path leak) fixed | LOW not fixed, documented: binary vanishing after start surfaces as unknown dimensions or no HW encoder |
+
+Tests of U-01, U-04 and U-11 are frozen (`docs/mac/FROZEN.md`).
+
+### Environment notes
+
+- `tools/test_enhance_models.py` fails locally with `OSError: [Errno 11] Resource deadlock avoided` at `import torch`. Cause: iCloud-synced `.venv` files. Pre-existing, not a regression; CI is unaffected.
+- iCloud created conflict duplicates inside `.git` (`index 2`, `refs/heads/mac/u01-ci 2`); they were moved to the scratchpad. **Pending question to the user:** move the repo out of `~/Documents`.
+- Transient CI issues seen: an apt 403 from packages.microsoft.com on ubuntu (a rerun fixed it), and GitHub merge API errors for about 10 minutes.
+- **Pending user settings:** make the macOS CI check required, and turn on branch protection with code-owner review on `macapp` (`.github/CODEOWNERS` exists).
 
 **Gate policy.** Per unit: test-author -> freeze -> runner -> implementer -> runner -> reviewer. Mutation and red-team run per unit for M100 units and per file-chain group otherwise, always in fresh instances. **Live monitoring** is in Rex (Monitor tab).
 
@@ -98,7 +114,7 @@ Everything else from the Phase 2 checkpoint is decided (answers above): D-05, D-
 
 ## Next steps
 
-1. Finish the Phase 3 gates for U-01, U-04 and U-11 (mutation, red-team, runner), merge, then unit U-02, U-03 (serial).
+1. U-01, U-04 and U-11 are merged. Finish U-02 (with U-06, U-10, U-12 in progress), then U-03 (serial). Deferred follow-ups and their owners are in PLAN section 1.14.
 2. Land units in PLAN order: backend hook chains (go2rtc: U-04, U-05, U-08, U-09, U-15, U-16, U-17, U-18; auth: U-11, U-12, U-13, U-91) in parallel with the Swift foundations (U-21, U-23, U-28). Start U-14 (go2rtc auth discovery) as soon as U-02 lands: it is the main schedule risk.
 3. Start U-94 (AirPlay spike) once U-21 exists; U-93 (Sparkle) after U-21, U-72, U-30, U-69; U-95 after U-94, U-93, U-63, U-34, U-41.
 4. Phase 5 only after the explicit go-ahead, and after the manual checks listed in D-02, D-08 and D-09 (a real TV for AirPlay is MR).
