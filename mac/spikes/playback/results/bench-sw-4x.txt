@@ -1,0 +1,23 @@
+common footage window: T0+12.9 .. T0+299.9 s
+first lock 8.53 s after seek (pre-roll decode through keyframes up to 50 s early)
+resources: app CPU 13% of one core (4.0 cpu-s / 30.0 s), VTDecoderXPCService CPU 156% of one core (46.7 cpu-s), app+decoder 169%, RSS avg 275 MB max 347 MB, machine-wide busy 35.2% of 11 cores
+time to lock after a seek/connect: n=1 median 8.53 s max 8.53 s
+== play 4x decoder=sw ==
+ticks measured: 1800 over 30.0 s (all-4-ok ticks: 1800, clock running: 1800, waiting: 0, paused: 0)
+ticks with a pane off (error/closed; must be 0): 0
+clock running while a pane was not ok (strict sync, must be 0): 0
+frame choice vs file-index oracle on all-ok ticks (must be 0 mismatches): 0 of 7200 pane-ticks
+burnt-in barcode vs delivered label on all-ok ticks: 0 mismatches of 7200
+max lag of a pane behind T per channel (ms; own interval ms): ch1 57.5 (66.7), ch2 62.8 (66.7), ch3 62.8 (66.7), ch4 78.3 (83.3)
+min lag per channel (ms; negative = ahead of T by label rounding): ch1 -1.6, ch2 -1.7, ch3 -1.7, ch4 7.5
+worst lag / own frame interval: 0.942; pane-ticks lagging more than interval + 20 ms jitter: 0
+worst lag / the actual spacing to that frame's successor (must be < 1): 0.942
+max spread across the 4 shown frames: 66.7 ms (largest frame interval 83.3 ms) = 0.80 intervals
+effective speed (media s / wall s while playing, waits included): 4.00x
+spread vs the largest real label gap (83.3 ms) = nominal 1/fps, footage is jitter-free: within
+jitter-free control: nominal lag ratio 0.942 (< 1) and spread 66.7 <= 83.3 ms: yes
+effective speed >= 90% of the requested 4.0x: yes
+RESULT play 4x decoder=sw: PASS
+
+decoders: ch1: hevc hw=SW (VT reports no HW property) sessions=1 | ch2: hevc hw=SW (VT reports no HW property) sessions=1 | ch3: hevc hw=SW (VT reports no HW property) sessions=1 | ch4: hevc hw=SW (VT reports no HW property) sessions=1
+per pane: presented 1801/2047/1940/1610, received 2305/2288/2507/1899, decode errors 0/0/0/0, feed holds 0/0/0/0, refused speeds 0/0/0/0; barcode checks 7398, bad 0

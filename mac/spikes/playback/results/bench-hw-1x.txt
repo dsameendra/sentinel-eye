@@ -1,0 +1,23 @@
+common footage window: T0+12.9 .. T0+299.9 s
+first lock 7.65 s after seek (pre-roll decode through keyframes up to 50 s early)
+resources: app CPU 24% of one core (7.3 cpu-s / 30.0 s), VTDecoderXPCService CPU 9% of one core (2.8 cpu-s), app+decoder 34%, RSS avg 177 MB max 222 MB, machine-wide busy 16.5% of 11 cores
+time to lock after a seek/connect: n=1 median 7.65 s max 7.65 s
+== play 1x decoder=hw ==
+ticks measured: 1801 over 30.0 s (all-4-ok ticks: 1801, clock running: 1801, waiting: 0, paused: 0)
+ticks with a pane off (error/closed; must be 0): 0
+clock running while a pane was not ok (strict sync, must be 0): 0
+frame choice vs file-index oracle on all-ok ticks (must be 0 mismatches): 0 of 7204 pane-ticks
+burnt-in barcode vs delivered label on all-ok ticks: 0 mismatches of 7204
+max lag of a pane behind T per channel (ms; own interval ms): ch1 55.0 (66.7), ch2 54.4 (66.7), ch3 54.4 (66.7), ch4 72.1 (83.3)
+min lag per channel (ms; negative = ahead of T by label rounding): ch1 3.3, ch2 3.3, ch3 3.3, ch4 3.3
+worst lag / own frame interval: 0.865; pane-ticks lagging more than interval + 20 ms jitter: 0
+worst lag / the actual spacing to that frame's successor (must be < 1): 0.865
+max spread across the 4 shown frames: 66.7 ms (largest frame interval 83.3 ms) = 0.80 intervals
+effective speed (media s / wall s while playing, waits included): 1.00x
+spread vs the largest real label gap (83.3 ms) = nominal 1/fps, footage is jitter-free: within
+jitter-free control: nominal lag ratio 0.865 (< 1) and spread 66.7 <= 83.3 ms: yes
+effective speed >= 90% of the requested 1.0x: yes
+RESULT play 1x decoder=hw: PASS
+
+decoders: ch1: hevc hw=HW sessions=1 | ch2: hevc hw=HW sessions=1 | ch3: hevc hw=HW sessions=1 | ch4: hevc hw=HW sessions=1
+per pane: presented 451/732/618/538, received 647/979/907/733, decode errors 0/0/0/0, feed holds 4/3/3/3, refused speeds 0/0/0/0; barcode checks 2339, bad 0

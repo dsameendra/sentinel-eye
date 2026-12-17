@@ -1,0 +1,19 @@
+common footage window: T0+12.9 .. T0+359.9 s
+first lock 6.06 s after seek (pre-roll decode through keyframes up to 50 s early)
+resources: app CPU 9% of one core (5.1 cpu-s / 60.0 s), VTDecoderXPCService CPU 3% of one core (1.6 cpu-s), app+decoder 11%, RSS avg 176 MB max 307 MB, machine-wide busy 100.0% of 11 cores
+time to lock after a seek/connect: n=1 median 6.06 s max 6.06 s
+== play 4x decoder=auto ==
+ticks measured: 3587 over 60.0 s (all-4-ok ticks: 1179, clock running: 1097, waiting: 2490, paused: 0)
+clock running while a pane was not ok (strict sync, must be 0): 0
+frame choice vs file-index oracle on all-ok ticks (must be 0 mismatches): 0 of 4716 pane-ticks
+burnt-in barcode vs delivered label on all-ok ticks: 0 mismatches of 4716
+max lag of a pane behind T per channel (ms; own interval ms): ch1 21.8 (66.7), ch2 54.9 (66.7), ch3 55.4 (66.7), ch4 87.8 (83.3)
+min lag per channel (ms; negative = ahead of T by label rounding): ch1 -0.6, ch2 32.3, ch3 32.2, ch4 -1.9
+worst lag / own frame interval: 1.053; pane-ticks lagging more than interval + 20 ms jitter: 0
+worst lag / the actual spacing to that frame's successor (must be < 1): 0.973
+max spread across the 4 shown frames: 81.4 ms (largest frame interval 83.3 ms) = 0.98 intervals
+effective speed (media s / wall s while playing, waits included): 1.22x
+RESULT play 4x decoder=auto: PASS
+
+decoders: ch1: hevc hw=HW sessions=1 | ch2: hevc hw=HW sessions=1 | ch3: h264 hw=HW sessions=1 | ch4: hevc hw=HW sessions=1
+per pane: presented 1330/1369/1278/1058, received 1739/1440/1888/1452, decode errors 0/0/0/0, feed holds 1/1/2/2, refused speeds 0/0/0/0; barcode checks 5035, bad 0
