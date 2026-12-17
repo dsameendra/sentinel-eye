@@ -840,3 +840,11 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 | Alarm-log noise/cap (line-crossing up to ~480/day on one channel) | Per-day + hourly-split queries; merge-if-close in the UI; section 6 gives a lower-noise DVR config option |
 | ML enhancement mistaken for evidence | Mandatory "ENHANCED" tagging, original always exported alongside, L1 (non-hallucinating) is the default for anything evidentiary |
 | Accounts/HTTPS add a new attack surface on a LAN device | Self-signed cert acceptable for LAN use; password hashing, no default credentials, audit log from day one |
+
+## App secret (macOS app)
+
+`app/appsecret.py` handles `SENTINEL_APP_SECRET`, which only the macOS app sets (see `docs/mac/SPEC.md` SEC-a, SEC-b).
+It is read once at import and popped from `os.environ`; `enabled()` reports whether it was set, `matches()` compares a
+presented value in constant time, and `go2rtc_credentials()` derives the go2rtc API and RTSP credentials with
+HMAC-SHA256 over fixed labels. It is unset under `run.sh` and Docker, so nothing changes there. A value under 32
+characters makes the backend exit.
