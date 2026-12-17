@@ -850,3 +850,5 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 It is read once at import and popped from `os.environ`; `enabled()` reports whether it was set, `matches()` compares a
 presented value in constant time, and `go2rtc_credentials()` derives the go2rtc API and RTSP credentials with
 HMAC-SHA256 over fixed labels. It is unset under `run.sh` and Docker, so nothing changes there. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed).
+
+With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.

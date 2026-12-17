@@ -2,7 +2,7 @@
 cookie, and the /api/auth/* endpoints. Storage and the security primitives live in auth.py.
 
 With no accounts every request is an admin principal (via="none"), so routes never special-case "auth off"."""
-import base64, math, re
+import base64, ipaddress, math, re
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+import appsecret
 import auth
 
 COOKIE = "se_session"
@@ -55,9 +56,34 @@ def ip_of(conn) -> str:
     return auth.client_ip(peer(conn), conn.headers, auth.get_config()["trusted_proxies"])
 
 
+def _is_loopback(host: str) -> bool:
+    try:
+        a = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    a = getattr(a, "ipv4_mapped", None) or a      # ::ffff:127.0.0.1 is still this machine
+    return a.is_loopback
+
+
+def _app_header_ok(conn) -> bool:
+    """True only for exactly one X-Sentinel-App header whose value is the app secret. A repeated header is
+    refused outright (never "first wins"), and anything appsecret.matches() rejects is a non-match."""
+    vals = conn.headers.getlist("x-sentinel-app")
+    return len(vals) == 1 and appsecret.matches(vals[0])
+
+
 def principal_for(conn) -> Principal:
-    """For a Request or a WebSocket: session cookie, else network bypass, else anonymous."""
+    """For a Request or a WebSocket: session cookie, else network bypass, else anonymous.
+
+    With the macOS app's secret set (appsecret.enabled(), docs/mac/SPEC.md SEC-a) the "no accounts" admin goes
+    only to a request carrying the matching X-Sentinel-App header and no proxy headers; bypass_cidrs never
+    apply to a loopback peer. With the secret unset this is exactly the old behaviour."""
+    app_mode = appsecret.enabled()
     if not auth.enabled():
+        if not app_mode:
+            return Principal(None, "Operator", "admin", "none")
+        if any(k in conn.headers for k in auth.PROXY_HEADERS) or not _app_header_ok(conn):
+            return Principal(None, "", "", "anon")
         return Principal(None, "Operator", "admin", "none")
     token = conn.cookies.get(COOKIE)
     if token:
@@ -65,7 +91,7 @@ def principal_for(conn) -> Principal:
         if got:
             s, u = got
             return Principal(u["id"], u["username"], u["role"], "session", s, u)
-    role = auth.bypass_role(peer(conn), conn.headers, auth.get_config())
+    role = None if app_mode and _is_loopback(peer(conn)) else auth.bypass_role(peer(conn), conn.headers, auth.get_config())
     if role:
         return Principal(None, f"lan-{role}", role, "bypass")
     return Principal(None, "", "", "anon")
