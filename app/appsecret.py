@@ -12,6 +12,10 @@ popped at first import, so a second copy would see it unset and enabled() would 
 direction for the no-accounts gate. A reload keeps the key already loaded. The secret must match
 [A-Za-z0-9_-]{32,}. SENTINEL_APP_MODE (not secret, not popped) set without a secret stops the backend.
 
+Do not catch SystemExit around this import. A rejected value is popped before the exit so it never reaches
+child processes, which means a re-import after a caught SystemExit sees the variable unset and enabled()
+False. The Mac app's guardian always sets SENTINEL_APP_MODE=1, so such a re-import exits again instead.
+
 Nothing here logs, prints or exposes the secret or the derived passwords: the state lives in
 underscore names and the credentials object has a repr that leaves the passwords out.
 
