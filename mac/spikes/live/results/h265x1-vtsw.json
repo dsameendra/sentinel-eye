@@ -1,0 +1,31 @@
+{
+  "events" : [
+    "tile=0 frame epoch=1797489396.372521"
+  ],
+  "mode" : "vt-sw",
+  "per_tile" : [
+    {
+      "arrival_jitter_ms_max" : 203.76791698799934,
+      "arrival_jitter_ms_p50" : 10.284957985277288,
+      "arrival_jitter_ms_p95" : 23.504541997681372,
+      "codec" : "H265",
+      "decode_errors" : 0,
+      "decoded" : 1500,
+      "decoder" : "software",
+      "dim" : "1920x1080",
+      "displayed" : 1500,
+      "dropped" : 0,
+      "fps" : 24.999262513618067,
+      "lost_rtp" : 0,
+      "pipe_ms_max" : 4.6049170000000004,
+      "pipe_ms_p50" : 1.6385829999999999,
+      "pipe_ms_p95" : 2.206833,
+      "reconnects" : 0,
+      "rx_fps" : 24.999262513618067,
+      "tile" : 0
+    }
+  ],
+  "seconds" : 60.00177001953125,
+  "tiles" : 1,
+  "url" : "rtsp:\/\/127.0.0.1:8664\/t1_main"
+}
