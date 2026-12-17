@@ -632,6 +632,13 @@ deliberately not built (a native-DVR/NVR-file export option, and a standalone of
 investigation into a rare timing edge case on footage recorded many hours before the most recent per-channel
 clock calibration.
 
+## App secret (macOS app only)
+
+`SENTINEL_APP_SECRET` is set by the native Sentinel Eye for macOS app when it starts the backend. The backend
+(`app/appsecret.py`) reads it once at start-up, removes it from the environment so child processes never see it,
+and derives the go2rtc credentials from it. It is never logged. An empty value (`SENTINEL_APP_SECRET=` with nothing) or one shorter than 32 characters stops the
+backend at start-up. `run.sh` and Docker never set it, so for them nothing changes.
+
 ## Contributing
 
 This started as a tool built for my own needs — my own Hikvision NVR, on my own Mac — so there's a lot of
@@ -655,10 +662,3 @@ knowing going in.
 ## License
 
 [MIT](LICENSE)
-
-## App secret (macOS app only)
-
-`SENTINEL_APP_SECRET` is set by the native Sentinel Eye for macOS app when it starts the backend. The backend
-(`app/appsecret.py`) reads it once at start-up, removes it from the environment so child processes never see it,
-and derives the go2rtc credentials from it. It is never logged. A value shorter than 32 characters stops the
-backend. `run.sh` and Docker never set it, so for them nothing changes.

@@ -7,6 +7,10 @@ straight away, so child processes (ffmpeg, go2rtc, anything spawned later) never
 removal also happens when the value is rejected as too short, so a bad secret is not left lying
 in the environment either.
 
+Import this module only by its flat name `appsecret`, once per process (no reload, alias or re-import):
+the variable is popped at first import, so a second import would see it unset and enabled() would be
+False. That is the fail-open direction for the no-accounts gate that relies on enabled().
+
 Nothing here logs, prints or exposes the secret or the derived passwords: the state lives in
 underscore names and the credentials object has a repr that leaves the passwords out.
 
