@@ -57,7 +57,7 @@ class State:
         self.key = None
         if args.secret:
             self.tags.add("secret")
-            self.key = b64u_decode(args.secret)
+            self.key = args.secret.encode("ascii")  # D-20: the ASCII secret string is the key, not its decoded form
         self.routes = load_routes(Path(args.routes_dir))
         self.count = 0
         self.lock = threading.Lock()

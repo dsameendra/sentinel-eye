@@ -28,8 +28,22 @@ acquire() {
       echo "rig busy: held by pid $pid ($LOCK)" >&2
       return 75
     fi
-    # Stale: rename it away first (only one racing taker wins the rename), then remove it and retry the mkdir.
-    if mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null; then rm -rf "$LOCK.stale.$$"; fi
+    # Stale (dead pid). Test-only hook: widen the window between reading the dead pid and acting on it.
+    [ -n "${RIG_LOCK_TEST_PAUSE_AFTER_STALE_READ:-}" ] && sleep "$RIG_LOCK_TEST_PAUSE_AFTER_STALE_READ"
+    # Take over only inside a second mkdir guard, and only if the pid is still the dead one we read: otherwise
+    # another taker already replaced it with a live lock that we must not steal.
+    if mkdir "$LOCK.takeover" 2>/dev/null; then
+      if [ "$(holder)" = "$pid" ]; then
+        mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null && rm -rf "$LOCK.stale.$$"
+        rmdir "$LOCK.takeover" 2>/dev/null
+      else
+        rmdir "$LOCK.takeover" 2>/dev/null
+        echo "rig busy: the lock changed hands during takeover ($LOCK)" >&2
+        return 75
+      fi
+    else
+      sleep 0.1   # another taker holds the guard; look again
+    fi
   done
   echo "rig lock: could not acquire $LOCK" >&2
   return 75
