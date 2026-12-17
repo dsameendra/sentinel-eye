@@ -706,6 +706,8 @@ Every export is a **stream copy** (no re-encode, no quality loss, fast) of the c
 decrypted the same way live/playback video already is. You get to pick the container/packaging per export
 (or set a default), from most to least recommended:
 
+The manifest's `app.version` is `SENTINEL_VERSION` when set (1-64 of `A-Za-z0-9._+-`; the macOS app bundle has no checkout, and running `git` there would trigger the Command Line Tools installer). Unset, it is `git describe` of the checkout, or `unknown` when there is no `.git`.
+
 | Option | What you get | Why / why not |
 |---|---|---|
 | **① Recommended — signed evidence package** | `clip.mp4` (H.264/H.265, plays anywhere) + `manifest.json` (SHA-256 of every file, camera, exact DVR time range, source, operator, any enhancement applied) + an **Ed25519 signature** (key lives on this install, public key exportable for a third party to verify) + a single offline `verify.html` (drop the folder on it → ✓/✗, no install) + an optional frame-step `player.html`. | Tamper-evident and portable — this is what a `.EXE`/`.DAV` package is *for*, without needing Hikvision's own tooling. Slightly more files than a bare clip. |

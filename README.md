@@ -287,6 +287,9 @@ the browser itself refuses a CDN, a remote font or a request to another host.
   of `ffmpeg` / `ffprobe` from `PATH`, and point go2rtc at the same ffmpeg. Unset (the default) changes nothing.
   A set value that is not an absolute path to an executable stops the backend at startup. The macOS app uses this
   to run its bundled copies. Set both variables together; the paths must not contain whitespace.
+- **Optional:** `SENTINEL_VERSION` (1-64 characters of `A-Za-z0-9._+-`) is the app version written into export
+  manifests, and stops the backend running `git`. Unset (the default) keeps today's `git describe`; with no `.git`
+  directory the version is `unknown`. An invalid value is ignored with a warning.
 - A Hikvision DVR/NVR or camera reachable over RTSP on your network
 
 ### `run.sh`: the whole lifecycle
