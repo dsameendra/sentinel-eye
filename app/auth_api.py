@@ -67,6 +67,19 @@ def _is_loopback(host: str) -> bool:
     return a.is_loopback
 
 
+# Defence in depth for the app path only: a local tunnel that learned the secret could still leave its own
+# forwarding marks on a request. Kept off auth.PROXY_HEADERS so run.sh/Docker reverse-proxy behaviour is unchanged.
+_APP_EXTRA_PROXY = ("x-original-forwarded-for", "x-cluster-client-ip", "fastly-client-ip", "forwarded-for", "via")
+
+
+def _has_proxy_marks(conn) -> bool:
+    for k in conn.headers.keys():
+        k = k.lower()
+        if k in auth.PROXY_HEADERS or k in _APP_EXTRA_PROXY or k.startswith("x-forwarded-"):
+            return True
+    return False
+
+
 def _app_header_ok(conn) -> bool:
     """True only for exactly one X-Sentinel-App header whose value is the app secret. A repeated header is
     refused outright (never "first wins"), and anything appsecret.matches() rejects is a non-match."""
@@ -84,7 +97,7 @@ def principal_for(conn) -> Principal:
     if not auth.enabled():
         if not app_mode:
             return Principal(None, "Operator", "admin", "none")
-        if any(k in conn.headers for k in auth.PROXY_HEADERS) or not _app_header_ok(conn):
+        if _has_proxy_marks(conn) or not _app_header_ok(conn):
             return Principal(None, "", "", "anon")
         return Principal(None, "Operator", "admin", "none")
     token = conn.cookies.get(COOKIE)
