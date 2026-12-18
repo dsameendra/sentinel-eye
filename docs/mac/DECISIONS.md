@@ -9,7 +9,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 | ID | Title | Status |
 |---|---|---|
 | D-01 | Fully native UI | Decided |
-| D-02 | Live transport and decode | Decided (real-DVR H.265 check is a manual user step) |
+| D-02 | Live transport and decode | Decided (real-DVR H.265 check is a manual user step). **Amended 2026-12-18: fMP4/MSE through the backend `/ws` proxy, no RTSP client (SPIKE-5/7/8)** |
 | D-03 | Playback client | Decided (two follow-ups) |
 | D-04 | Bundling | Decided |
 | D-05 | PyAV bundles GPL libx264/libx265 | Decided 2026-12-17: (a) build PyAV from source against our LGPL ffmpeg |
@@ -19,7 +19,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 | D-09 | Signing and distribution | Decided 2026-12-17 (credentials record location and protected Environment decided); **only the Phase 5 release go-ahead (identity creation, secrets, tag, publish) is still PENDING USER** |
 | D-10 | Updates | Decided 2026-12-17: built-in Sparkle updater (option b), Downer/Earmark pattern |
 | D-11 | AI enhancer on Mac | Decided 2026-12-17: (a) on-demand CI-built wheels, embedded pinned manifest, RT13 hardening |
-| D-12 | Backend hooks and two backend fixes | Decided (each is its own test-first unit). **Rev 2:** the Mac-needed fixes are gated on `SENTINEL_APP_SECRET`; the "applies to everyone" versions (U-80..U-90) were **approved 2026-12-17** as core units, still off the Mac critical path |
+| D-12 | Backend hooks and two backend fixes | Decided (each is its own test-first unit). **Rev 3 (2026-12-18): item 6, go2rtc exposure (unix socket API, random RTSP port, unguessable names, `mse`-only proxy) and the everyone-fix `ice_servers: []`.** **Rev 2:** the Mac-needed fixes are gated on `SENTINEL_APP_SECRET`; the "applies to everyone" versions (U-80..U-90) were **approved 2026-12-17** as core units, still off the Mac critical path |
 | D-13 | Data and credentials | Decided (rev 2: app secret is memory-only; argv exposure is an experiment with a fail-closed default) |
 | D-14 | LAN access | Decided |
 | D-15 | Target platform and toolchain | Decided |
@@ -45,9 +45,22 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   approved 2026-12-17). The Mac app is a **standalone** app with no missing functionality (SPEC section 0.4). W-006 needs a native live player (D-02). `web/` is not modified by the Mac work.
 - **Parity IDs:** all F-*; NA-001..NA-015; W-006; X-008, X-009; M-010.
 
-## D-02 Live transport: RTSP client, VideoToolbox, one display layer per tile
+## D-02 Live transport: fMP4/MSE through the backend, VideoToolbox, one display layer per tile
 
-- **Status:** Decided. The H.265 behaviour on the real DVR is unverified here and is a manual user check.
+### D-02 amendment (2026-12-18, orchestrator): the RTSP client is retired
+
+- **Status:** Decided. Supersedes the original decision below (kept as history). Evidence:
+  [SPIKE-5](spikes/SPIKE-5-go2rtc-auth.md) (go2rtc 1.9.14 cannot enforce RTSP credentials for loopback clients and offers Basic only, so "app reads RTSP from go2rtc" cannot be authenticated), [SPIKE-7](spikes/SPIKE-7-live-proxy.md) (fMP4/MSE through the backend `/ws` meets the SPIKE-1 bar), [SPIKE-8](spikes/SPIKE-8-go2rtc-exposure.md) (go2rtc exposure).
+- **Decision:** the app opens `ws://127.0.0.1:<serverPort>/ws?src=<channel>_sub|_main` on the backend (Option A), over a D-18-verified connection (`LoopbackWebSocket`, hello before the upgrade), speaks go2rtc's MSE protocol, demuxes the fMP4 itself (`ftyp+moov`, then `moof+mdat` per frame) into `CMSampleBuffer`s and decodes with `VTDecompressionSession` into one `AVSampleBufferDisplayLayer` per tile, exactly as before. **The app never connects to go2rtc.** H.264: hardware decode; H.265: **software decode by default** (VideoToolbox hardware H.265 stalls on this DVR, AGENTS.md); the stall watchdog and the per-recorder toggle are unchanged. Retired: the Swift RTSP client, the RTP depacketizers, `RtspPortIdentity`, AC-022 (Digest-only) and RT4's RTSP-listener identity check. U-31 is rewritten as the fMP4/MSE client.
+- **Why A:** auth, role checks (`_ws_admit(ws, "viewer")`), the `src` allow-list and the Origin check are already done by the backend; nothing new is exposed; encrypted-recorder `exec:` sources stay invisible. Measured (SPIKE-7, one Apple Silicon Mac, synthetic rig): 25.0 fps on every tile, 0 dropped, 0 decode errors, 0 reconnects for 16 H.264 sub streams (uvicorn 5-7 % of a core), 16 H.265 main streams (uvicorn ~38 % of a core) and one tile; proxy adds p50 0.3 ms (H.264 sub) and 1.0 ms (H.265 main) when idle; app CPU for 16 H.264 tiles ~29 % against 10 % for RTSP (the `Data`/`CMBlockBuffer` copies in the unoptimised demuxer, not the proxy).
+- **Costs and risks:** one frame interval more latency (go2rtc looks one frame ahead, inferred, not measured); a 16 x main-H.265 wall wants B; glass-to-glass not measured; the real DVR's H.265 behaviour and keyframes 14-50 s apart are the same manual checks as before; sleep/wake and go2rtc-kill reconnect were not exercised on this transport (AC-304 re-measures).
+- **Fallback B (recorded, not built):** go2rtc's `/api/ws` over its unix socket dialled by the app (own WebSocket framing over `NWConnection`). Swaps only the transport; needs `Go2rtcCredentials` (Swift) and the API credential, so the AC-012 Swift half is deferred until it is built. Triggered if the backend proxy cost proves too high.
+- **Consequence for go2rtc (SEC-b rev 2, SPEC section 3, D-12 item 6):** with the app never talking to go2rtc its API moves to a private unix socket with `local_auth` and an exact `allow_paths`, the loopback RTSP listener stays only for go2rtc's internal `{output}` and `ffmpeg:` needs (random port, unguessable names), and the proxy forwards only `mse`.
+- **Parity IDs:** F-050..F-056, F-164..F-166, W-005, W-006, M-020, M-024.
+
+### D-02 original decision (rev 1, superseded)
+
+- **Status:** Superseded above. The H.265 behaviour on the real DVR is unverified here and is a manual user check.
 - **Context:** Live view needs 1 to 16 tiles at low latency without WebRTC/MSE or a browser.
 - **Decision:** go2rtc RTSP re-stream over TCP on loopback (`rtsp://127.0.0.1:<rtsp>/<channel>_sub` and `_main`) ->
   own RTSP client and RTP depacketizer in Swift (Network.framework) -> access units -> `VTDecompressionSession` ->
@@ -376,7 +389,22 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
       viewer received a 58-path OpenAPI listing including admin routes. **Fix:** disable them
       (`docs_url=None`, `redoc_url=None`, `openapi_url=None` on `FastAPI(...)`, `server.py:92`). Nothing in `web/` calls them.
       The everyone variant (U-88; affects `run.sh` and Docker users) is **approved**; the Mac app uses the secret-gated variant.
-- **Evidence:** SPIKE-3 (hooks, quoting test, git finding); PARITY B-016 and E-section.
+  6. **go2rtc exposure (rev 3, 2026-12-18, SPEC SEC-b rev 2; replaces the former "go2rtc credentials" hook H-8).** With the
+     secret set: API only on a unix socket (`api.unix_listen`, `api.listen: ""`) in a `0700` per-user `$TMPDIR` directory
+     (path at most 103 bytes), `api.local_auth: true` with derived Basic credentials, `api.allow_paths` exactly
+     `["/api/streams", "/api/ws"]` (the only go2rtc API paths `app/` calls: `Go2rtc._get` and `server.ws_proxy`);
+     backend calls go over the socket; RTSP on loopback only (go2rtc needs it for `exec: ... {output}` and `ffmpeg:`
+     sources, SPIKE-8 E1) with a fresh random port per go2rtc start and 128-bit stream names derived from the secret
+     (unknown names cannot be created, no enumeration, SPIKE-8 E2); accepted residual: a local process that learns a name can
+     publish into it. The `/ws` proxy forwards only `mse` (WebRTC offers inside `/api/ws` bypass `allow_paths`, SPIKE-8 E6a);
+     WebRTC candidates are loopback when LAN is off. **For everyone (H-13, U-100): `webrtc.ice_servers: []`**, because go2rtc's
+     default contacts STUN servers of Google and Cloudflare on the first offer (SPIKE-8 E6b, measured), against AGENTS.md's
+     no-off-LAN rule. RTSP credentials are impossible in go2rtc up to 1.11 (loopback is exempt, SPIKE-5, SPIKE-8 E5), so
+     U-86 (everyone) is re-scoped to the API `local_auth` plus `ice_servers`. Removing the RTSP listener (exec pipe mode,
+     `-f mpegts -`) is a future unit (U-101) that needs a real-recorder check (`tools/NOTES.md` timing pitfalls); not in v1.
+     LAN decision (2026-12-18): with LAN on the proxy also forwards `webrtc/*` from signed-in sessions, go2rtc binds and advertises only the chosen LAN address with no STUN (SPEC SEC-b item 5c, AC-036).
+     **Red-team decisions (2026-12-18):** F1 the proxy never forwards raw client text (parse, exact `type`/`value` keys case-insensitively because Go's JSON decoder is case-insensitive, re-serialise, 1008 on violations); F2 offers lose their `a=candidate` lines and only peer-IP or `.local` `typ host` UDP candidates are forwarded (go2rtc would otherwise probe client-named addresses); F3 internal stream names are visible to other local users through `ps` while a stream is active, so RTSP publish-into-name is possible (second producer, legitimate feed still served, takeover unmeasured), and U-101 (RTSP off) is raised to P1, first follow-up after v1; `src` regex plus `desired_streams` is the only barrier against source specs and is never loosened; LAN means an RFC 1918 local-interface address, Tailscale/CGNAT unsupported in v1; U-100 gains a Docker golden/smoke check; U-102 applies the signalling filter to `run.sh`/Docker (peer IP or `.local` in Docker; phone check is manual).
+- **Evidence:** SPIKE-3 (hooks, quoting test, git finding); PARITY B-016 and E-section; SPIKE-5, SPIKE-7, SPIKE-8 for item 6.
 - **Consequences:** Each unit adds a test; WebSocket routes keep `_ws_admit` and the allowlist in `tools/test_ws_routes.py`.
   New `/api/` routes, if any, need `ROUTE_ROLES` entries. These hooks are the only intended `app/` changes. Docs
   (`README.md`, `docs/SPEC.md`) are updated with each unit.
@@ -542,11 +570,9 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   purpose)`. The app compares in constant time **on the same TCP connection** that then carries credentials. An unverified
   reply of any kind (timeout, 404, wrong proof, a spoofed `me`) is a hard failure with a clear error, never a degraded
   mode. The same applies to every WebSocket (a handshake immediately before each upgrade) and to every backend respawn.
-  The go2rtc RTSP listener cannot answer a handshake, so for RTSP the app uses **Digest authentication only (never Basic)**,
-  which never sends the password, plus a listener-owner check on every (re)connect; a forged-video risk remains if another
-  process wins the port inside the check window and is documented as residual (SPEC SEC-b item 4).
+  *(Rev 2 of SEC-b, 2026-12-18: the former sentence about Digest-only RTSP and an RTSP listener-owner check is withdrawn. The app no longer talks to go2rtc at all; live video travels over the verified `/ws` connection, D-02 amendment.)*
 - **Alternatives rejected:** (1) owner check before the first request (racy, see context); (2) a Unix-domain socket for the
-  app (uvicorn has `--uds`, but the same server must also listen on TCP for the LAN web UI and go2rtc's RTSP port is TCP
+  app (uvicorn has `--uds`, but the same server must also listen on TCP for the LAN web UI and go2rtc's loopback RTSP port is TCP
   regardless, so it would add a second listener design for a partial gain; worth revisiting later, not in v1);
   (3) the guardian pre-binding the listener (survives uvicorn restarts but not guardian restarts, and still needs
   per-connection proof for the cookie).
@@ -607,7 +633,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
     normalisation rules to get wrong.
   - Cons: uvicorn needs a UDS listener next to TCP (the LAN web UI is TCP, so `sockets=[...]` again); the Swift transport
     (`VerifiedConnection`, `LoopbackHTTP`, `LoopbackWebSocket`) must run HTTP and WebSocket over a UDS `NWConnection`; it does
-    not tell same-uid processes apart; go2rtc's API and RTSP stay on TCP regardless, so only half of the squatting surface goes
+    not tell same-uid processes apart; go2rtc's loopback RTSP stays on TCP regardless (its API is already a socket, SEC-b rev 2), so only part of the squatting surface goes
     away; and the test fixtures (stub backend, squatter, Playback fixture) all assume TCP.
   - **Kept as the fallback.** E2 showed channel binding is workable, so it is not needed now; it applies if a future uvicorn
     stops keeping the connection open for the credentialed request or the upgrade.
