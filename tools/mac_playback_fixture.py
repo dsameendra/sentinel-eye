@@ -251,9 +251,6 @@ def serve(args):
         log("fixture: the server did not start")
         return 1
     out(f"KEYFRAME ch2 {len(keyframe)} {hashlib.sha256(keyframe).hexdigest()}")
-    # Why the pause: tools/test_mac_playback_fixture.py reads stdout with select() + readline(), and a readline() that
-    # finds KEYFRAME and READY in one burst buffers READY where select() can no longer see it.
-    time.sleep(0.25)
     out(f"READY {port}")
     stop.wait()
     srv.should_exit = True

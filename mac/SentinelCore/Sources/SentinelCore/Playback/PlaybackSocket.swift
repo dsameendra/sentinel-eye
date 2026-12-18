@@ -92,7 +92,8 @@ public struct PlaybackSocket: Sendable {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false   // the cookie below is sent as given, nothing else is added
         config.urlCache = nil
-        let session = URLSession(configuration: config)
+        let watcher = CloseWatcher()
+        let session = URLSession(configuration: config, delegate: watcher, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)   // no Origin: the server refuses a mismatched one
         if let cookie = sessionCookie, !cookie.isEmpty { request.setValue("se_session=\(cookie)", forHTTPHeaderField: "Cookie") }
@@ -123,10 +124,65 @@ public struct PlaybackSocket: Sendable {
         } onCancel: {
             socket.cancel(with: .goingAway, reason: nil)
         }
-        // A close frame is recorded before receive() fails; a refused handshake leaves .invalid (no code).
-        var code: Int? = socket.closeCode == .invalid ? nil : socket.closeCode.rawValue
-        if code == nil && received { try? await Task.sleep(for: .milliseconds(20)); code = socket.closeCode == .invalid ? nil : socket.closeCode.rawValue }
+        // The close code arrives through the delegate (didCloseWith), or the task completes without one (a refused
+        // handshake). Wait for whichever comes first, bounded so a lost callback cannot hang the stream.
+        await watcher.finished(timeout: .seconds(5))
+        var code = watcher.closeCode
+        if code == nil, socket.closeCode != .invalid { code = socket.closeCode.rawValue }
         return Outcome(closeCode: code, receivedSegment: received)
+    }
+
+    // MARK: - close code
+
+    /// Records the close code of one socket and signals when the socket is over (closed, or failed to open).
+    private final class CloseWatcher: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var code: Int?
+        private var done = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        var closeCode: Int? { lock.withLock { code } }
+
+        private func finish(code newCode: Int?) {
+            let ws: [CheckedContinuation<Void, Never>] = lock.withLock {
+                if let newCode { code = newCode }
+                done = true
+                defer { waiters = [] }
+                return waiters
+            }
+            ws.forEach { $0.resume() }
+        }
+
+        func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+            finish(code: closeCode == .invalid ? nil : closeCode.rawValue)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            finish(code: nil)
+        }
+
+        /// Returns once the socket is over or `timeout` passed, whichever is first.
+        func finished(timeout: Duration) async {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { [self] in
+                    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                        let already: Bool = lock.withLock {
+                            if done { return true }
+                            waiters.append(c)
+                            return false
+                        }
+                        if already { c.resume() }
+                    }
+                }
+                group.addTask { [self] in
+                    try? await Task.sleep(for: timeout)
+                    finish(code: nil)   // timed out: release the waiter above so the group can end
+                }
+                await group.next()
+                group.cancelAll()
+            }
+        }
     }
 
     // MARK: - URL
