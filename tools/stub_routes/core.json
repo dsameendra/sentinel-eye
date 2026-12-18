@@ -1,0 +1,484 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "none"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": false,
+   "via": "none",
+   "role": null,
+   "limited": false,
+   "session_id": null,
+   "user": null
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "anon-noaccounts"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": false,
+   "via": "anon",
+   "role": null,
+   "limited": false,
+   "session_id": null,
+   "user": null
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "anon-accounts"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "anon",
+   "role": null,
+   "limited": false,
+   "session_id": null,
+   "user": null
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "viewer"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "session",
+   "role": "viewer",
+   "limited": false,
+   "session_id": "0123456789abcdef",
+   "user": {
+    "id": 1,
+    "username": "viewer",
+    "kind": "person",
+    "label": null,
+    "role": "viewer",
+    "has_totp": false,
+    "avatar": null
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "operator"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "session",
+   "role": "operator",
+   "limited": false,
+   "session_id": "0123456789abcdef",
+   "user": {
+    "id": 1,
+    "username": "operator",
+    "kind": "person",
+    "label": null,
+    "role": "operator",
+    "has_totp": false,
+    "avatar": null
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "admin"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "session",
+   "role": "admin",
+   "limited": false,
+   "session_id": "0123456789abcdef",
+   "user": {
+    "id": 1,
+    "username": "admin",
+    "kind": "person",
+    "label": null,
+    "role": "admin",
+    "has_totp": false,
+    "avatar": null
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "admin-limited"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "session",
+   "role": "admin",
+   "limited": true,
+   "session_id": "0123456789abcdef",
+   "user": {
+    "id": 1,
+    "username": "admin",
+    "kind": "person",
+    "label": null,
+    "role": "admin",
+    "has_totp": false,
+    "avatar": null
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "device-viewer"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "session",
+   "role": "viewer",
+   "limited": false,
+   "session_id": "0123456789abcdef",
+   "user": {
+    "id": 2,
+    "username": "tv-1",
+    "kind": "device",
+    "label": "Living room TV",
+    "role": "viewer",
+    "has_totp": false,
+    "avatar": null
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "scenarios": [
+   "bypass-viewer"
+  ],
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "bypass",
+   "role": "viewer",
+   "limited": false,
+   "session_id": null,
+   "user": {
+    "id": null,
+    "username": "lan-viewer",
+    "kind": "bypass",
+    "label": null,
+    "role": "viewer",
+    "has_totp": false,
+    "avatar": null
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/login",
+  "status": 200,
+  "body": {
+   "auth_enabled": true,
+   "via": "session",
+   "role": "admin",
+   "limited": false,
+   "session_id": "0123456789abcdef",
+   "user": {
+    "id": 1,
+    "username": "admin",
+    "kind": "person",
+    "label": null,
+    "role": "admin",
+    "has_totp": false,
+    "avatar": null
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/settings",
+  "when": [
+   "settings:full"
+  ],
+  "status": 200,
+  "body": {
+   "connection": {
+    "host": "192.0.2.10",
+    "rtsp_port": 554,
+    "http_port": 80,
+    "username": "stub",
+    "password": "stub-password",
+    "encrypted": false,
+    "key": ""
+   },
+   "channels": [
+    {
+     "id": "t1",
+     "channel": 1,
+     "name": "Fake A",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "t2",
+     "channel": 2,
+     "name": "Fake B",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "t3",
+     "channel": 3,
+     "name": "Fake C",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "t4",
+     "channel": 4,
+     "name": "Fake D",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    }
+   ],
+   "display": {
+    "layout": "3x3",
+    "quality": "auto",
+    "main_codec": "h264",
+    "fit": "contain",
+    "rotate_seconds": 0,
+    "theme": "auto"
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/settings",
+  "when": [
+   "settings:redacted"
+  ],
+  "status": 200,
+  "body": {
+   "channel_zero": false,
+   "configured": true
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/settings",
+  "when": [
+   "settings:seed8"
+  ],
+  "status": 200,
+  "body": {
+   "connection": {
+    "host": "192.0.2.10",
+    "rtsp_port": 554,
+    "http_port": 80,
+    "username": "stub",
+    "password": "stub-password",
+    "encrypted": false,
+    "key": ""
+   },
+   "channels": [
+    {
+     "id": "c1",
+     "channel": 1,
+     "name": "Camera 1",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "c2",
+     "channel": 2,
+     "name": "Camera 2",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "c3",
+     "channel": 3,
+     "name": "Camera 3",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "c4",
+     "channel": 4,
+     "name": "Camera 4",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "c5",
+     "channel": 5,
+     "name": "Camera 5",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "c6",
+     "channel": 6,
+     "name": "Camera 6",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "c7",
+     "channel": 7,
+     "name": "Camera 7",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    },
+    {
+     "id": "c8",
+     "channel": 8,
+     "name": "Camera 8",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "/cam_sub",
+     "main_path": "/cam_main"
+    }
+   ],
+   "display": {
+    "layout": "3x3",
+    "quality": "auto",
+    "main_codec": "h264",
+    "fit": "contain",
+    "rotate_seconds": 0,
+    "theme": "auto"
+   }
+  }
+ },
+ {
+  "method": "PUT",
+  "path": "/api/settings",
+  "when": [
+   "settings:redacted"
+  ],
+  "status": 403,
+  "body": {
+   "detail": "Admin only"
+  }
+ },
+ {
+  "method": "PUT",
+  "path": "/api/settings",
+  "status": 200,
+  "body": {
+   "ok": true
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/status",
+  "status": 200,
+  "body": {
+   "go2rtc": true,
+   "recorder": {
+    "ok": true
+   },
+   "channels": [],
+   "configured": true
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/api/timeline/tz",
+  "status": 200,
+  "body": {
+   "offset_minutes": 330,
+   "ready": true
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/openapi.json",
+  "when": [
+   "docs"
+  ],
+  "status": 200,
+  "body": {
+   "openapi": "3.1.0",
+   "info": {
+    "title": "stub",
+    "version": "0"
+   },
+   "paths": {}
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/docs",
+  "when": [
+   "docs"
+  ],
+  "status": 200,
+  "body": {
+   "docs": true
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/redoc",
+  "when": [
+   "docs"
+  ],
+  "status": 200,
+  "body": {
+   "docs": true
+  }
+ }
+]
