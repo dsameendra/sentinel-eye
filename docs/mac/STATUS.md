@@ -37,11 +37,37 @@ Dependencies the Mac app needs (xcodegen, mutmut, muter, dmgbuild, PyAV build to
 
 | Unit | PR | State |
 |---|---|---|
-| U-01 CI | #16 | Review APPROVED, CI green. Mutation and red-team pending. CI fact: runner `macos-26`, Xcode 26.6, Swift 6.3.3 |
-| U-04 `SENTINEL_FFMPEG`/`SENTINEL_FFPROBE` | #18 | Review fixes pushed. Mutation and red-team pending |
-| U-11 `appsecret.py` | #17 | Review APPROVED, fixes pushed. Runner gate, mutation (M100) and red-team pending. Decisions in DECISIONS D-20 |
+| U-01 CI | #16 | **MERGED to `macapp` 2026-12-17** after all gates (evidence below). CI fact: runner `macos-26`, Xcode 26.6, Swift 6.3.3 |
+| U-11 `appsecret.py` | #17 | **MERGED to `macapp` 2026-12-17** after all gates (evidence below). Decisions in DECISIONS D-20 |
+| U-04 `SENTINEL_FFMPEG`/`SENTINEL_FFPROBE` | #18 | **MERGED to `macapp` 2026-12-17** after all gates (evidence below) |
+| U-12 `principal_for` gate | #24 | **MERGED to `macapp`** (as reported by the orchestrator; no-accounts admin only for the macOS app when its secret is set) |
+| U-10 docs closed | #22 | **MERGED to `macapp`** (as reported by the orchestrator) |
+| U-06 `SENTINEL_VERSION` | #21 | **MERGED to `macapp`** (as reported by the orchestrator) |
+| U-97 pin CI actions to SHAs | #26 | **MERGED to `macapp`** (2026-12-18, as reported by the orchestrator; logged frozen-test change to U-01's equality test) |
+| U-13 WebSocket app-secret gate | #27 | **MERGED to `macapp`** (2026-12-18, as reported by the orchestrator; `tools/test_app_gate_ws.py` exists) |
+| U-91 hello endpoint (v1) | #28 | **MERGED to `macapp`** (2026-12-18). Its frozen tests and vector are v1 and change under U-98 (logged then) |
+| U-19 guardian + `launch.py` | #25 | **MERGED to `macapp`** (2026-12-18). Red-team items routed on: containment contract, guardian-death watch (AC-131), from-scratch environment (AC-132) to U-24/U-25; hardened runtime (AC-133) to U-72 |
+| U-02 harness + stub backend | n/a | **In progress: final mutation run.** Its stub hello and frozen test change under U-98 (logged) |
+| U-20 `.mjs` CI wiring | n/a | **In progress: implementing** |
+| Docs PRs | #15, #19, #20, #29 | Merged (#29: revise D-18, channel-bound hello, explicit LAN sockets, programmatic uvicorn) |
+| U-98 D-18 rev 2 channel binding | n/a | **Specified 2026-12-18** (PLAN U-98, SPEC SEC-a2, AC-025..AC-029); experiments E1..E4 **done**; **next, after U-02** (U-91 and U-19 are merged) |
 
-Tests of U-01, U-04 and U-11 are frozen on their branches (`docs/mac/FROZEN.md`).
+Gate evidence per merged unit (as reported by the orchestrator; not re-run by the spec-writer):
+
+| Unit | Review | Mutation | Red-team | Notes |
+|---|---|---|---|---|
+| U-01 | APPROVED twice | 35/35, then 65/65, then 22/22 on the strict script after test additions | 1 HIGH and 2 MEDIUM fixed; recheck LOW fixed | Had a logged frozen-test change (see `docs/mac/FROZEN.md`) |
+| U-11 | APPROVED twice | 100% of non-equivalent mutants. Equivalents: codec-name case; `rstrip`/slice of a 44-char base64 | 2 MEDIUM and 2 LOW fixed | The in-process `copyreg` limit is documented; no behaviour test is possible (reason recorded) |
+| U-04 | APPROVED three times | 15/15 on `binpath`; hand-made thumbnails mutants all killed after tests were added | HIGH (whitespace path breaks go2rtc) and MEDIUM (`TimeoutExpired` path leak) fixed | LOW not fixed, documented: binary vanishing after start surfaces as unknown dimensions or no HW encoder |
+
+Tests of U-01, U-04 and U-11 are frozen (`docs/mac/FROZEN.md`).
+
+### Environment notes
+
+- `tools/test_enhance_models.py` fails locally with `OSError: [Errno 11] Resource deadlock avoided` at `import torch`. Cause: iCloud-synced `.venv` files. Pre-existing, not a regression; CI is unaffected.
+- iCloud created conflict duplicates inside `.git` (`index 2`, `refs/heads/mac/u01-ci 2`); they were moved to the scratchpad. **Pending question to the user:** move the repo out of `~/Documents`.
+- Transient CI issues seen: an apt 403 from packages.microsoft.com on ubuntu (a rerun fixed it), and GitHub merge API errors for about 10 minutes.
+- **Pending user settings:** make the macOS CI check required, and turn on branch protection with code-owner review on `macapp` (`.github/CODEOWNERS` exists).
 
 **Gate policy.** Per unit: test-author -> freeze -> runner -> implementer -> runner -> reviewer. Mutation and red-team run per unit for M100 units and per file-chain group otherwise, always in fresh instances. **Live monitoring** is in Rex (Monitor tab).
 
@@ -84,8 +110,9 @@ Tests of U-01, U-04 and U-11 are frozen on their branches (`docs/mac/FROZEN.md`)
 | 10 | Other data-dir files (`playback.db`, `exports/`, `thumbnails/`, `enhance/`) rely on the 0700 directory, not their own mode | PARITY M-009 | Acceptance test in spec (D-13) |
 | 11 | Seed channels `c1`..`c8` cause ghost cameras after onboarding | PARITY B-014 | Mac onboarding replaces placeholders (F-068, Q-17) |
 | 12 | **New (rev 2).** SPIKE-3 launched `python3.14 -I -B -m uvicorn --app-dir`; under `-I` the script directory is not on `sys.path`, so `auth.py` (`from settings import DATA`, line 15) and any other flat-import script fail. The relay is started by go2rtc without flags and works only through the script-directory path | `app/auth.py:15`, `app/hikrelay.py:18-20`, `app/go2rtc.py` `source_for` | One canonical bootstrap `launch.py` (SPEC 1.1, PLAN U-19, AC-128) |
-| 13 | **New.** Port squatting in a backend restart gap: a process that binds the server port receives the app secret and cookie and can spoof the no-accounts admin answer | `app/auth_api.py:58-71` | Mutual-authentication handshake on every connection (D-18, AC-020/AC-021); random loopback port while LAN is off (RT5) |
+| 13 | **New.** Port squatting in a backend restart gap: a process that binds the server port receives the app secret and cookie and can spoof the no-accounts admin answer | `app/auth_api.py:58-71` | Mutual-authentication handshake on every connection (D-18, AC-020/AC-021); random loopback port while LAN is off (RT5); **rev 1 insufficient against a relay, see finding 16 (D-18 rev 2)** |
 | 14 | Hosted runner is `macos-26`, Xcode 26.6, Swift 6.3.3 (U-01 CI log); hosted macOS runners are VMs | PLAN U-01 | Swift must build with 6.3 and the macOS 26 SDK; LOCAL-ONLY tag for hardware-dependent checks (D-16) |
+| 16 | **New (red-team U-91, 2026-12-18).** The D-18 hello (rev 1) does not stop a **relay** between the app and the real backend: it forwards the hello, returns the valid proof, then receives `X-Sentinel-App` and the cookie. Openings: LAN mode (`0.0.0.0:P` shadowed by a more specific `127.0.0.1:P` bind) and reconnects to a stale port | SPEC SEC-a2 (rev 2) | **D-18 rev 2**: channel-bound proof (v2), credentials only on the verified connection, `--no-proxy-headers`, no wildcard bind, libproc listener ownership; AC-025..AC-030; PLAN U-98 (red-team additions: best-effort libproc check, single transport allow-list lint, no `SO_REUSEPORT`, v1 refusal, nil local endpoint, `launch.py` same-process exec, respawn rate limit). Residual accepted: a relay can deny service. Unix-domain socket recorded as the fallback. Experiments E1..E4 are done (2026-12-18; raw evidence in `docs/mac/spikes/SPIKE-6-d18.md`); the cross-uid bind and the LAN data path remain MANUAL_TEST items |
 | 15 | **New (red-team report, not observed here).** `~/Desktop` is iCloud-synced on this Mac (Finder `FXICloudDriveDesktop=1`), so the earlier plan to keep a signing-credentials record there is withdrawn | D-09 | Decided 2026-12-17: record at `~/Desktop/SentinelEye-release-credentials.md` (0600, iCloud sync accepted); no key material there |
 
 ## Pending user decisions
@@ -98,7 +125,9 @@ Everything else from the Phase 2 checkpoint is decided (answers above): D-05, D-
 
 ## Next steps
 
-1. Finish the Phase 3 gates for U-01, U-04 and U-11 (mutation, red-team, runner), merge, then unit U-02, U-03 (serial).
-2. Land units in PLAN order: backend hook chains (go2rtc: U-04, U-05, U-08, U-09, U-15, U-16, U-17, U-18; auth: U-11, U-12, U-13, U-91) in parallel with the Swift foundations (U-21, U-23, U-28). Start U-14 (go2rtc auth discovery) as soon as U-02 lands: it is the main schedule risk.
+1. Merged (as of 2026-12-18): U-01 #16, U-04 #18, U-06 #21, U-10 #22, U-11 #17, U-12 #24, U-13 #27, U-19 #25, U-91 #28, U-97 #26, plus docs PRs #15, #19, #20, #29. In progress: U-02 (final mutation), U-20 (implementing). **Next:** U-98 (after U-02), then U-03, U-05, U-14, then the Swift foundations U-21 onward. Deferred follow-ups and their owners are in PLAN section 1.14.
+   - **Risks and notes (2026-12-18):** iCloud conflict duplicates inside `.git` keep recurring (move the repo out of `~/Documents` is still the pending question); the git-ops role was fixed; environment notes above still apply. U-19 red-team items: (a) process-group containment is the guardian's contract and a descendant that calls `setsid`/`setpgid` is out of reach, so the U-25 orphan sweep is the backstop and AC-907 counts after it (SPEC 1.1); (b) U-24 must watch the guardian's own exit and `killpg` itself (AC-131, scenario 5 of `test_lifecycle.sh`); (c) U-24 builds the guardian environment from scratch (AC-132) and U-72 signs the bundled python with the hardened runtime (AC-133); (d) `launch.py` module mode is allow-listed (done in U-19, AC-128 (g)).
+   - Deferred notes: (a) the experiment results (E1 bind, E2 keep-alive/upgrade/scope, E3 proxy headers, E4 programmatic sockets) replaced the placeholders in SPEC SEC-a2, AC-025..AC-029, PLAN U-98 and DECISIONS D-18 rev 2; the raw evidence goes to `docs/mac/spikes/SPIKE-6-d18.md` (being produced); (b) **MANUAL_TEST items (MR) to add in U-76:** cross-uid bind attempt on `127.0.0.1:P` from the clean account (E1, untested) and a phone reaching `LAN-IP:P` (E4 data path, untested); (b2) **design change from E4:** the backend is always started by a new `Resources/serve.py` (U-98), so U-19, U-24 and U-66 follow it; (b3) E2 stays a regression guard: if a future uvicorn breaks the upgrade as second request, STOP and use the Unix-domain-socket fallback in D-18 rev 2; (c) PLAN section 3 "Rev 3 check" depths for U-93 and later were computed before U-98 and are one deeper on the main chain; (d) `README.md` and `docs/SPEC.md` mention of hello v2 is U-98's AC-911 note.
+2. Land units in PLAN order: backend hook chains (go2rtc: U-04, U-05, U-08, U-09, U-15, U-16, U-17, U-18; auth: U-11, U-12, U-13, U-91, U-98) in parallel with the Swift foundations (U-21, U-23, U-28). Start U-14 (go2rtc auth discovery) as soon as U-02 lands: it is the main schedule risk.
 3. Start U-94 (AirPlay spike) once U-21 exists; U-93 (Sparkle) after U-21, U-72, U-30, U-69; U-95 after U-94, U-93, U-63, U-34, U-41.
 4. Phase 5 only after the explicit go-ahead, and after the manual checks listed in D-02, D-08 and D-09 (a real TV for AirPlay is MR).

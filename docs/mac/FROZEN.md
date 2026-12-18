@@ -33,12 +33,22 @@ change logged here.
 
 | Unit | Branch | Hash file | State |
 |---|---|---|---|
-| U-01 | `mac/U-01` (PR #16) | `docs/mac/frozen/U-01.md` on that branch | frozen |
-| U-04 | `mac/U-04` (PR #18) | `docs/mac/frozen/U-04.md` on that branch | frozen |
-| U-11 | `mac/U-11` (PR #17) | `docs/mac/frozen/U-11.md` on that branch | frozen |
+| U-01 | `mac/u01-ci` (PR #16) | `docs/mac/frozen/U-01.md` | frozen, **merged** to `macapp` |
+| U-04 | `mac/u04-binpath` (PR #18) | `docs/mac/frozen/U-04.md` | frozen, **merged** |
+| U-06 | `mac/u06-version` (PR #21) | `docs/mac/frozen/U-06.md` | frozen, **merged** |
+| U-10 | `mac/u10-docs` (PR #22) | `docs/mac/frozen/U-10.md` | frozen, **merged** (one logged change, 2026-12-18) |
+| U-11 | `mac/u11-appsecret` (PR #17) | `docs/mac/frozen/U-11.md` | frozen, **merged** |
+| U-12 | `mac/u12-gate` (PR #24) | `docs/mac/frozen/U-12.md` | frozen, **merged** |
+| U-13 | `mac/u13-wsgate` (PR #27) | `docs/mac/frozen/U-13.md` | frozen, **merged** |
+| U-19 | `mac/u19-guardian` (PR #25) | `docs/mac/frozen/U-19.md` | frozen, **merged** |
+| U-91 | `mac/u91-hello` (PR #28) | `docs/mac/frozen/U-91.md` | frozen, **merged**; v1 tests change under U-98 (will be logged) |
+| U-97 | `mac/u97-pin` (PR #26) | `docs/mac/frozen/U-97.md` | frozen, **merged** |
+| U-99 | `mac/u99-ci-venv` | `docs/mac/frozen/U-99.md` | frozen (test fails until the CI step is added) |
+| U-02 | `mac/u02-harness` (PR #23, open) | no hash file in `macapp` yet | final mutation; its stub-hello test changes under U-98 (will be logged) |
+| U-20 | `mac/u20-contracts` | `docs/mac/frozen/U-20.md` | frozen |
 
-The hash files live on the unit branches and arrive in `macapp` with each unit's merge. Branch names are as reported by the
-orchestrator; the spec-writer did not verify them (no shell).
+Hash files for merged units are in `macapp` (checked 2026-12-18: U-01, U-04, U-06, U-10, U-11, U-12, U-13, U-19, U-91, U-97).
+U-02 and U-20 have no `docs/mac/frozen/` file in this worktree. Branch names and PR numbers are as given by the coordinator (2026-12-18).
 
 ## Frozen-test change log
 
@@ -54,3 +64,5 @@ orchestrator; the spec-writer did not verify them (no shell).
 | 2026-12-18 | U-02 | `tools/mac_it_rig_strict.py` | (new file) | `15a2f84aede3910c67b92680234afe37d439664cd1b5972a6d86f94c0ca90910` | added after red-team recheck: strict port parsing, whole-token and start-time matching in stop | test-author on red-team recheck |
 | 2026-12-18 | U-02 | `tools/mac_it_rig_locale.py` | (new file) | `2deadb52b7bad6952ba6814e68612bdaa9e22c1ec43c9db4ef37e8060e3bc9f2` | added after final review: stop must be locale-independent; message when no pid files | test-author on final review |
 | 2026-12-18 | U-02 | `tools/mac_it_rig_final.py`, `tools/test_stub_final.py` | (new files) | `3b8530342cbad3d6fbfed30874c256f585dc5f529dec436b70411d2e773dfff2`, `5eeb33e423c8dec4e9329334c0c1e5a32a58e5078728bf659533d2ed22b6a8a7` | added after final mutation: stop token/descendant/SIGKILL behaviour, start-time locale, RIG_DIR guards, port validation, stub limits | test-author on mutation report |
+| 2026-12-18 | U-10 | `tools/test_docs_closed.py` | `19a011bba035e65599637ad41ad5ade3e55f8b3b95a014e148a31ceb9125e592` | `4d8e19741514fcb3c23f175f93ce802c9ef95d6d8e9f4ab94bb94eb568aa19f7` | U-10 test assumed loopback bypass with the app secret set; SEC-a/U-12 ignore bypass for loopback. Secret-set bypass cases now use non-loopback peer 192.168.1.50 (still bypass viewer, 404); new loopback+bypass cases expect anonymous (302 /login or 404, never 200, no schema, `via` anon); secret-unset expectations unchanged | test-author on merge-time conflict |
+| 2026-12-18 | U-01 | `tools/test_ci_workflow.py` | `31c9a2857716834af3926e907cfad1c003d294361a3f885391a3a1236ca4ab24` | `d46d9b5be9328098101e03b248d61f5b3bd217210246a8b0195b6407e015dfdc` | U-97 pins existing jobs' actions; red-team follow-up from U-01. `syntax-check` and `tests` may differ from main only in `uses:` becoming `<owner>/<repo>@<40-hex sha>` (`# vX.Y.Z` comment allowed) and `with: persist-credentials: false` on checkout; everything else still equal. Fixture `ci_main_jobs.json` unchanged. | test-author (not U-01's author) per orchestrator |

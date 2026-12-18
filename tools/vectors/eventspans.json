@@ -1,0 +1,133 @@
+{
+  "suite": "eventspans",
+  "cases": [
+    {
+      "name": "one event: padded 3 s before, 5 s after",
+      "ok": true
+    },
+    {
+      "name": "zero-length bookmark still makes a span",
+      "ok": true
+    },
+    {
+      "name": "video loss and unknown kinds are not \"activity\"",
+      "ok": true
+    },
+    {
+      "name": "every active kind counts",
+      "ok": true
+    },
+    {
+      "name": "rows in any order come out sorted",
+      "ok": true
+    },
+    {
+      "name": "{start, end} epoch rows work too",
+      "ok": true
+    },
+    {
+      "name": "end before start is clamped to the start",
+      "ok": true
+    },
+    {
+      "name": "malformed rows are skipped",
+      "ok": true
+    },
+    {
+      "name": "padded spans 9 s apart merge",
+      "ok": true
+    },
+    {
+      "name": "padded spans exactly 10 s apart stay separate",
+      "ok": true
+    },
+    {
+      "name": "overlapping events merge and keep the later end",
+      "ok": true
+    },
+    {
+      "name": "a chain of close events becomes one span",
+      "ok": true
+    },
+    {
+      "name": "spanAt inside",
+      "ok": true
+    },
+    {
+      "name": "spanAt on the padded edges",
+      "ok": true
+    },
+    {
+      "name": "spanAt in a gap",
+      "ok": true
+    },
+    {
+      "name": "nextSpan",
+      "ok": true
+    },
+    {
+      "name": "inside a span: nothing",
+      "ok": true
+    },
+    {
+      "name": "leaving a span with a long gap ahead: skip to the next padded start",
+      "ok": true
+    },
+    {
+      "name": "a short gap is played through",
+      "ok": true
+    },
+    {
+      "name": "min gap scales with speed",
+      "ok": true
+    },
+    {
+      "name": "at 16x a 7-minute gap is played through",
+      "ok": true
+    },
+    {
+      "name": "at 16x a 10-minute gap is skipped",
+      "ok": true
+    },
+    {
+      "name": "before the first span: skip forward to it",
+      "ok": true
+    },
+    {
+      "name": "after the last span, events known to the present: end (play on)",
+      "ok": true
+    },
+    {
+      "name": "after the last loaded span but the fetch was cut short: none (load more first)",
+      "ok": true
+    },
+    {
+      "name": "no events at all: empty (never skip to the end)",
+      "ok": true
+    },
+    {
+      "name": "no events loaded and the fetch was cut short: none",
+      "ok": true
+    },
+    {
+      "name": "far from the last jump: the playhead",
+      "ok": true
+    },
+    {
+      "name": "next right after a jump (pre-roll put the playhead before the event): from the event",
+      "ok": true
+    },
+    {
+      "name": "next once played past the event: from the playhead",
+      "ok": true
+    },
+    {
+      "name": "previous right after a jump: from the event, so it goes further back",
+      "ok": true
+    },
+    {
+      "name": "previous after a long pre-roll still finds events between it and the jumped-to event",
+      "ok": true
+    }
+  ]
+}
