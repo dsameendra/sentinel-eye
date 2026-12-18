@@ -2,6 +2,7 @@
 import ipaddress, json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
+import appsecret
 import binpath
 import hwaccel
 from settings import DATA, ROOT, SETTINGS_FILE, Settings, channel_zero_channel
@@ -36,11 +37,24 @@ def stream_names(channel_id: str) -> dict:
     return {"sub": f"{channel_id}_sub", "main": f"{channel_id}_main", "main_h264": f"{channel_id}_main_h264"}
 
 
+def _exec_arg(path) -> str:
+    """H-4: go2rtc splits an `exec:` source on whitespace (shell-style, no shell), so the macOS app's data dir
+    (`Application Support`) breaks the string. Only with the app secret set: wrap a path containing whitespace in
+    double quotes, verbatim (the splitter has no escapes worth relying on). A `"` or newline cannot be quoted, so
+    refuse; the message names no path. Unset, the string is byte for byte what it always was."""
+    p = str(path)
+    if not appsecret.enabled():
+        return p
+    if '"' in p or "\n" in p or "\r" in p:
+        raise ValueError("an exec path contains a quote or newline and cannot be quoted for go2rtc")
+    return f'"{p}"' if any(ch.isspace() for ch in p) else p
+
+
 def source_for(s: Settings, ch, kind: str, transcode: bool = False) -> str:
     c = s.connection
     if c.encrypted:
         # our relay decrypts on demand; go2rtc starts it when a viewer connects and stops it when they leave
-        return (f"exec:{sys.executable} {RELAY} stream --settings {SETTINGS_FILE} "
+        return (f"exec:{_exec_arg(sys.executable)} {_exec_arg(RELAY)} stream --settings {_exec_arg(SETTINGS_FILE)} "
                 f"--channel-id {ch.id} --kind {kind} --out {{output}}" + (" --transcode" if transcode else ""))
     path = (ch.main_path if kind == "main" else ch.sub_path) or \
         f"/Streaming/Channels/{ch.channel}{'01' if kind == 'main' else '02'}"
@@ -61,9 +75,12 @@ def desired_streams(s: Settings) -> dict:
         if not ch.enabled:
             continue
         n = stream_names(ch.id)
-        out[n["sub"]] = source_for(s, ch, "sub")
-        out[n["main"]] = source_for(s, ch, "main")
-        out[n["main_h264"]] = source_for(s, ch, "main", transcode=True)
+        try:
+            srcs = {n["sub"]: source_for(s, ch, "sub"), n["main"]: source_for(s, ch, "main"),
+                    n["main_h264"]: source_for(s, ch, "main", transcode=True)}
+        except ValueError:
+            continue   # an unquotable exec path: leave this channel's streams out; nothing logged (no path)
+        out.update(srcs)
     return out
 
 

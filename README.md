@@ -647,6 +647,8 @@ clock calibration.
 (`app/appsecret.py`) reads it once at start-up, removes it from the environment so child processes never see it,
 and derives the go2rtc credentials from it. It is never logged. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed). `run.sh` and Docker never set it, so for them nothing changes.
 
+With the secret set, `app/go2rtc.py` wraps an `exec:` path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes, because go2rtc splits the source on whitespace and the app's data dir is under `Application Support`. A path containing `"` or a newline cannot be quoted: that channel's streams are left out and nothing logs the path. With the secret unset the strings are unchanged.
+
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
 
 With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.
