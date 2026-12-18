@@ -1,0 +1,329 @@
+{
+ "public_match": {
+  "/": false,
+  "/api/app": false,
+  "/api/app/": false,
+  "/api/app/Hello": false,
+  "/api/app/hell": false,
+  "/api/app/hello": false,
+  "/api/app/hello.json": false,
+  "/api/app/hello/": false,
+  "/api/app/hello/x": false,
+  "/api/app/hello2": false,
+  "/api/auth/me": true,
+  "/api/settings": false,
+  "/api/status": true,
+  "/api/zz-unknown": false,
+  "/login": true
+ },
+ "required": {
+  "/": "viewer",
+  "/api/app": "admin",
+  "/api/app/": "admin",
+  "/api/app/Hello": "admin",
+  "/api/app/hell": "admin",
+  "/api/app/hello": "admin",
+  "/api/app/hello.json": "admin",
+  "/api/app/hello/": "admin",
+  "/api/app/hello/x": "admin",
+  "/api/app/hello2": "admin",
+  "/api/auth/me": null,
+  "/api/settings": "viewer",
+  "/api/status": null,
+  "/api/zz-unknown": "admin",
+  "/login": null
+ },
+ "snap": {
+  "public": "/(login|pair|login\\.html|pair\\.html|manifest\\.json|sw\\.js|favicon\\.ico|css/app\\.css|js/(login|pair|ui|api|qr|tvnav|pwa)\\.js|vendor/qrcode\\.js|icons/[^/]+|api/status|api/auth/(me|login|login/totp|logout|pair/start|pair/poll))",
+  "roles": [
+   [
+    "GET",
+    "/api/settings",
+    "viewer"
+   ],
+   [
+    "PUT",
+    "/api/display",
+    "operator"
+   ],
+   [
+    "*",
+    "/api/(settings|test|discover)",
+    "admin"
+   ],
+   [
+    "POST",
+    "/api/recorder/retry",
+    "admin"
+   ],
+   [
+    "GET",
+    "/api/timeline/retention",
+    "operator"
+   ],
+   [
+    "GET",
+    "/api/timeline/events\\.csv",
+    "operator"
+   ],
+   [
+    "PATCH|DELETE",
+    "/api/bookmarks/\\d+",
+    "operator"
+   ],
+   [
+    "*",
+    "/api/(timeline|playback|bookmarks|export|enhance)(/.*)?",
+    "operator"
+   ],
+   [
+    "*",
+    "/api/auth/(admin/.*|pair/approve)",
+    "admin"
+   ],
+   [
+    "*",
+    "/api/auth/.*",
+    "viewer"
+   ]
+  ],
+  "routes": [
+   [
+    "/api/bookmarks",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/bookmarks",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/bookmarks/{bookmark_id}",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/bookmarks/{bookmark_id}",
+    [
+     "PATCH"
+    ]
+   ],
+   [
+    "/api/discover",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/display",
+    [
+     "PUT"
+    ]
+   ],
+   [
+    "/api/enhance",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/enhance/models",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/enhance/models/download",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/enhance/{job_id}",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/enhance/{job_id}/ocr",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/enhance/{job_id}/result",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/enhance/{job_id}/source",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/export",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/export",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/export/signing-key",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/export/{job_id}",
+    [
+     "DELETE"
+    ]
+   ],
+   [
+    "/api/export/{job_id}",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/export/{job_id}/download",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/playback/pool",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/recorder/retry",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/settings",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/settings",
+    [
+     "PUT"
+    ]
+   ],
+   [
+    "/api/status",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/test",
+    [
+     "POST"
+    ]
+   ],
+   [
+    "/api/timeline/calibration",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/timeline/coverage",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/timeline/events",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/timeline/events.csv",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/timeline/events/{event_id}/thumbnail",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/timeline/retention",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/api/timeline/tz",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/docs",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/docs/oauth2-redirect",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/login",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/openapi.json",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ],
+   [
+    "/pair",
+    [
+     "GET"
+    ]
+   ],
+   [
+    "/redoc",
+    [
+     "GET",
+     "HEAD"
+    ]
+   ]
+  ],
+  "ws": [
+   "/api/playback/ws",
+   "/ws"
+  ]
+ }
+}
