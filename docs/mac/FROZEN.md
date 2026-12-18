@@ -46,6 +46,7 @@ change logged here.
 | U-99 | `mac/u99-ci-venv` | `docs/mac/frozen/U-99.md` | frozen (test fails until the CI step is added) |
 | U-02 | `mac/u02-harness` (PR #23, open) | no hash file in `macapp` yet | final mutation; its stub-hello test changes under U-98 (will be logged) |
 | U-20 | `mac/u20-contracts` | `docs/mac/frozen/U-20.md` | frozen |
+| U-08 | `mac/u08-execquote` | `docs/mac/frozen/U-08.md` | frozen (secret-set cases fail until `source_for` quotes) |
 
 Hash files for merged units are in `macapp` (checked 2026-12-18: U-01, U-04, U-06, U-10, U-11, U-12, U-13, U-19, U-91, U-97).
 U-02 and U-20 have no `docs/mac/frozen/` file in this worktree. Branch names and PR numbers are as given by the coordinator (2026-12-18).
@@ -67,4 +68,3 @@ U-02 and U-20 have no `docs/mac/frozen/` file in this worktree. Branch names and
 | 2026-12-18 | U-10 | `tools/test_docs_closed.py` | `19a011bba035e65599637ad41ad5ade3e55f8b3b95a014e148a31ceb9125e592` | `4d8e19741514fcb3c23f175f93ce802c9ef95d6d8e9f4ab94bb94eb568aa19f7` | U-10 test assumed loopback bypass with the app secret set; SEC-a/U-12 ignore bypass for loopback. Secret-set bypass cases now use non-loopback peer 192.168.1.50 (still bypass viewer, 404); new loopback+bypass cases expect anonymous (302 /login or 404, never 200, no schema, `via` anon); secret-unset expectations unchanged | test-author on merge-time conflict |
 | 2026-12-18 | U-01 | `tools/test_ci_workflow.py` | `31c9a2857716834af3926e907cfad1c003d294361a3f885391a3a1236ca4ab24` | `d46d9b5be9328098101e03b248d61f5b3bd217210246a8b0195b6407e015dfdc` | U-97 pins existing jobs' actions; red-team follow-up from U-01. `syntax-check` and `tests` may differ from main only in `uses:` becoming `<owner>/<repo>@<40-hex sha>` (`# vX.Y.Z` comment allowed) and `with: persist-credentials: false` on checkout; everything else still equal. Fixture `ci_main_jobs.json` unchanged. | test-author (not U-01's author) per orchestrator |
 | 2026-12-18 | U-05 | `tools/test_go2rtc_watchdog.py` | (new file) | `bbf22ead90fea5401285ed0f0dcf14300ac6c73ea6bd8bfca530a10d34302473` | added after red-team: watchdog thread must survive a vanished go2rtc binary and sync() must not raise (OSError from the spawn caught, logged, retried) | test-author on red-team finding |
-| U-08 | `mac/u08-execquote` | `docs/mac/frozen/U-08.md` | frozen (secret-set cases fail until `source_for` quotes) |
