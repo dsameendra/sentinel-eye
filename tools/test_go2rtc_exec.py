@@ -140,12 +140,15 @@ def run(scratch):
     paths = {"nospace": [PY, RLY, SET], "spaced": [SP_PY, SP_RLY, SP_SET],
              "only_relay": [PY, SP_RLY, SET], "only_python": [SP_PY, RLY, SET], "only_settings": [PY, RLY, SP_SET],
              "tab": ["/a\tb/python", RLY, SET],
+             "vtab": ["/a\x0bb/python", RLY, SET], "formfeed": [PY, "/a\x0cb/h.py", SET],
+             "nbsp": [PY, RLY, "/a\u00a0b/s.json"], "emsp": ["/a\u2003b/python", RLY, SET],
              "special": ["/we ird $x;`id`/py", "/we ird $(touch INJ)/hikrelay.py", "/we ird 'q' \\z/settings.json"],
              "special_nospace": ["/a$x;b/py", "/a'b/h.py", "/a\\b/s.json"],
              "quote_python": ['/a "b/python', RLY, SET], "quote_relay": [PY, '/a"/hikrelay.py', SET],
              "quote_settings": [PY, RLY, '/x"y/settings.json'],
-             "nl_python": ["/a\nb/python", RLY, SET], "nl_relay": [PY, "/a\nb/h.py", SET], "nl_settings": [PY, RLY, "/a\nb/s.json"]}
-    refused = [k for k in paths if k.startswith(("quote_", "nl_"))]
+             "nl_python": ["/a\nb/python", RLY, SET], "nl_relay": [PY, "/a\nb/h.py", SET], "nl_settings": [PY, RLY, "/a\nb/s.json"],
+             "cr_python": ["/a\rb/python", RLY, SET], "cr_relay": [PY, "/a\rb/h.py", SET], "cr_settings": [PY, RLY, "/a\rb/s.json"]}
+    refused = [k for k in paths if k.startswith(("quote_", "nl_", "cr_"))]
     spec = {"paths": paths}
 
     def trio(p, q=lambda x: x):
@@ -186,7 +189,7 @@ def run(scratch):
                                   '--channel-id c1 --kind main --out {output}', st["spaced"]["main"])
     check("set: sub and transcode variants quoted the same way", got(st, "spaced") == trio(paths["spaced"], dq)
           and st["spaced"]["h264"].endswith("--out {output} --transcode"), got(st, "spaced"))
-    for k in ("only_relay", "only_python", "only_settings", "tab", "special"):
+    for k in ("only_relay", "only_python", "only_settings", "tab", "vtab", "formfeed", "nbsp", "emsp", "special"):
         check(f"set: {k}: only paths with whitespace are wrapped, verbatim (no escaping)", got(st, k) == trio(paths[k], dq), got(st, k))
     for k in refused:
         check(f"set: {k}: ValueError for every kind, message omits the path",
