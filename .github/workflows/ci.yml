@@ -87,6 +87,37 @@ jobs:
           done
           exit $failed
 
+  # Contract fixtures the macOS app is tested against (U-20): fail when the committed routes, settings schema or
+  # Node vectors drift from the backend or the web. A separate job so the jobs above stay as they are.
+  contract-fixtures:
+    name: Contract fixtures are current
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install Python dependencies
+        run: pip install -q -r requirements-dev.txt
+
+      - name: Route manifests (secret unset and set)
+        run: python tools/dump_routes.py --check
+
+      - name: Settings schema
+        run: python tools/dump_settings_schema.py --check
+
+      - name: Node vectors
+        run: node tools/export_vectors.mjs --check
+
   # Native macOS app (docs/mac). `macos-26` is the newest arm64 `macos-*` label in the actions/runner-images README
   # (Xcode 26.6 default; the separate `xcode-27` label has Xcode 27.x but is not a `macos-*` label). Steps for files a later unit adds are guarded by hashFiles
   # so the job is green on a branch that has none yet. Hardware-dependent checks are skipped here.
