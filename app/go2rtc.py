@@ -128,6 +128,14 @@ class Go2rtc:
                 return
             time.sleep(0.1)
 
+    def _try_spawn(self):
+        """_spawn for the sync and watchdog paths: a vanished or unrunnable binary (OSError) is logged without any
+        detail beyond the error class, and the watchdog retries on its normal 3 s cadence."""
+        try:
+            self._spawn()
+        except OSError as e:
+            print(f"go2rtc: could not start the binary ({type(e).__name__}); will retry", file=sys.stderr, flush=True)
+
     def _kill(self):
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
@@ -149,14 +157,14 @@ class Go2rtc:
         """Apply new settings: regenerate the config and restart go2rtc (viewers reconnect by themselves)."""
         with self._lock:
             self._kill()
-            self._spawn()
+            self._try_spawn()
 
     def _watchdog(self):
         while not self._stop:
             time.sleep(3)
             with self._lock:
-                if self.proc and self.proc.poll() is not None and not self._stop:
-                    self._spawn()
+                if (self.proc is None or self.proc.poll() is not None) and not self._stop:
+                    self._try_spawn()
 
     # -- API (read-only)
     def _get(self, path, timeout=3):
