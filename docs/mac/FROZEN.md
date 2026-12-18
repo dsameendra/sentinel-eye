@@ -45,12 +45,16 @@ change logged here.
 | U-97 | `mac/u97-pin` (PR #26) | `docs/mac/frozen/U-97.md` | frozen, **merged** |
 | U-99 | `mac/u99-ci-venv` | `docs/mac/frozen/U-99.md` | frozen (test fails until the CI step is added) |
 | U-02 | `mac/u02-harness` (PR #23, open) | no hash file in `macapp` yet | final mutation; its stub-hello test changed to v2 under U-98 (logged 2026-12-18; `docs/mac/frozen/U-02.md` updated) |
+| U-05 | (branch not stated; PR #32) | `docs/mac/frozen/U-05.md` | frozen, **merged** (`tools/test_go2rtc_bin.py`, `tools/test_webrtc_bind.py`, `tools/mac_it_go2rtc_listeners.py`; `tools/test_go2rtc_watchdog.py` added after red-team, logged below); `test_webrtc_bind.py` gets a logged one-line golden change under U-100 |
 | U-20 | `mac/u20-contracts` | `docs/mac/frozen/U-20.md` | frozen |
 | U-98 | `mac/u98-hello2` | `docs/mac/frozen/U-98.md` | frozen (failing tests; implementer next) |
 | U-08 | `mac/u08-execquote` | `docs/mac/frozen/U-08.md` | frozen (secret-set cases fail until `source_for` quotes) |
 
-Hash files for merged units are in `macapp` (checked 2026-12-18: U-01, U-04, U-06, U-10, U-11, U-12, U-13, U-19, U-91, U-97).
-U-02 and U-20 have no `docs/mac/frozen/` file in this worktree. Branch names and PR numbers are as given by the coordinator (2026-12-18).
+Hash files present in `macapp` when this section was written (2026-12-18 listing of `docs/mac/frozen/`): U-01, U-02, U-04, U-05, U-06, U-10, U-11, U-12, U-13, U-19, U-20, U-91, U-97, U-99; U-08 and U-98 have their own files per the rows above. Rows other than U-05 are the `origin/macapp` rows unchanged; where they say "open" or "no hash file yet" the later orchestrator report is that U-02 (#23), U-05 (#32) and U-99 (#33) are merged (STATUS).
+
+**U-15 and U-05's `tools/test_go2rtc_watchdog.py` (decision 2026-12-18):** the kill-and-respawn-on-squatted-RTSP-port check is a **separate code path**, a post-spawn verification step called from `Go2rtc._spawn` after the existing `up()` wait (secret set only). It never raises, is skipped when the spawn itself raised `OSError`, and does not touch `_try_spawn`, `_watchdog` or `sync()`, so the frozen watchdog test (vanished binary, `sync()` must not raise) is unaffected and no change to it is expected; if U-15's implementer finds it is affected, that is a logged change by a different test-author.
+
+**Announced frozen-test changes from SEC-b rev 2 (to be logged by their units, each by a test-author who is not the original author):** U-100 changes the `render_config` goldens of `tools/test_binpath.py`, `tools/test_binpath_chain.py`, `tools/test_binpath_redteam.py`, `tools/test_binpath_timeout.py` (U-04) and `tools/test_webrtc_bind.py` (U-05) by exactly one line (`ice_servers: []`); U-18 changes the measured `tools/vectors/listeners.json` read by U-05's `tools/mac_it_go2rtc_listeners.py` (API TCP listener replaced by the unix socket for the secret-set config).
 
 ## Frozen-test change log
 
