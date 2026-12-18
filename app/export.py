@@ -38,10 +38,12 @@ import datetime
 import fractions
 import hashlib
 import json
+import os
 import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import zipfile
@@ -144,10 +146,26 @@ _recorder_info = {"value": None, "tried": 0.0}
 _RECORDER_RETRY_S = 600
 
 
+_VERSION_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}", re.ASCII)
+
+
 def app_version():
-    """`git describe` of this checkout, once per process; "unknown" without git or a repository (Docker)."""
+    """Version stamped into manifests, once per process. `SENTINEL_VERSION` (1-64 of A-Za-z0-9._+-) wins and never
+    spawns git: the macOS app bundle has no checkout, and on a clean Mac /usr/bin/git is the Command Line Tools
+    installer stub, so running it would pop an install dialog. Otherwise `git describe` of this checkout when
+    ROOT/.git exists; "unknown" without one (Docker, app bundle)."""
     global _app_version
     if _app_version is None:
+        env = os.environ.get("SENTINEL_VERSION", "")
+        if _VERSION_RE.fullmatch(env):
+            _app_version = env
+            return _app_version
+        if env:
+            # Never echo the value: it is operator input and may be anything.
+            print("export: ignoring invalid SENTINEL_VERSION (allowed: 1-64 of A-Za-z0-9._+-)", file=sys.stderr)
+        if not (ROOT / ".git").exists():
+            _app_version = "unknown"
+            return _app_version
         try:
             r = subprocess.run(["git", "-C", str(ROOT), "describe", "--always", "--dirty", "--tags"],
                                capture_output=True, text=True, timeout=3)
