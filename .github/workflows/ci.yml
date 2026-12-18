@@ -138,6 +138,12 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: Create .venv for integration tests
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          .venv/bin/python -m pip install -q -r requirements-dev.txt
+
       - name: Install Python dependencies
         run: pip install -q -r requirements-dev.txt
 
