@@ -1,6 +1,6 @@
 """More pins for GET /api/app/hello (U-91 mutation gaps; docs/mac/SPEC.md D-18, AC-021).
 
-Companion to tools/test_app_hello.py (frozen, reused here for its child-interpreter harness). Covers: non-canonical
+Companion to tools/test_app_hello.py (frozen, v2 since U-98, reused here for its child-interpreter harness). Covers: non-canonical
 nonces (unused trailing bits set) and '+' '/' substitutions answer 400 without a proof and with Cache-Control:
 no-store; every 400 shape carries exactly that header; appsecret.hello_proof raises RuntimeError when no secret is
 set; /api/app/hello2 and /api/app/hello/x are not public; a hello 200 carries the same Content-Security-Policy as
@@ -99,7 +99,9 @@ def main():
     code = ("import sys; sys.path.insert(0, 'app'); import appsecret\n"
             "assert not appsecret.enabled()\n"
             "res = []\n"
-            "for args in ((bytes(32), 'http'), (bytes(32), 'ws'), (b'x', 'http')):\n"
+            "S, C = ('127.0.0.1', 8007), ('127.0.0.1', 50000)\n"
+            "for args in ((bytes(32), 'http', S, C), (bytes(32), 'ws', S, C), (b'x', 'http', S, C),\n"
+            "             (bytes(32), 'http', S[0], S[1], C[0], C[1]), (bytes(32), 'http'), (bytes(32), 'ws')):\n"
             "    try:\n"
             "        res.append(repr(appsecret.hello_proof(*args)))\n"
             "    except RuntimeError as e:\n"
@@ -109,8 +111,14 @@ def main():
             "print('RES ' + ','.join(res))\n")
     p = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
     line = [l for l in p.stdout.splitlines() if l.startswith("RES ")]
-    check("appsecret.hello_proof with no secret raises RuntimeError (never returns a proof)",
-          bool(line) and line[0] == "RES RuntimeError,RuntimeError,RuntimeError", (p.stdout + p.stderr)[-300:])
+    # v2 (U-98) adds the endpoints to hello_proof; the spec does not fix the parameter shape, so every plausible shape is
+    # tried. With no secret, no shape may return a proof; the shape the implementation really has must raise RuntimeError.
+    res = line[0][4:].split(",") if line else []
+    check("appsecret.hello_proof with no secret never returns a proof (RuntimeError for the real call shape)",
+          len(res) == 6 and "RuntimeError" in res and all(x in ("RuntimeError", "TypeError") for x in res),
+          (p.stdout + p.stderr)[-300:])
+    check("appsecret.hello_proof with no secret: the 4-tuple endpoint shape or the 6-argument shape raises RuntimeError",
+          len(res) == 6 and (res[0] == res[1] == res[2] == "RuntimeError" or res[3] == "RuntimeError"), res)
 
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     sys.exit(0 if all(PASS) else 1)

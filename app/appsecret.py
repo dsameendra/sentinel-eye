@@ -31,6 +31,7 @@ values (tools/vectors/go2rtc_creds.json is shared by both test suites).
 import base64
 import hashlib
 import hmac
+import ipaddress
 import os
 import re
 import sys
@@ -48,8 +49,9 @@ _MIN_LEN = 32  # a 32-byte random secret is 43 base64url chars; below 32 chars i
 _USER = "sentinel"
 _API_LABEL = "sentinel-eye/go2rtc-api/v1"
 _RTSP_LABEL = "sentinel-eye/go2rtc-rtsp/v1"
-# D-18 hello: a longer, different label than the go2rtc ones, then NUL, the 32 nonce bytes, NUL, the purpose
-_HELLO_LABEL = b"sentinel-eye/app-hello/v1"
+# D-18 hello (rev 2, U-98): a longer, different label than the go2rtc ones, then NUL-separated nonce bytes, purpose and the
+# connection's endpoints. v1 (no endpoints) is withdrawn and never validates.
+_HELLO_LABEL = b"sentinel-eye/app-hello/v2"
 
 
 def _load():
@@ -134,14 +136,39 @@ def go2rtc_credentials():
     return Go2rtcCredentials(_USER, _derive(_API_LABEL), _USER, _derive(_RTSP_LABEL))
 
 
-def hello_proof(nonce_bytes, purpose):
-    """D-18 proof for GET /api/app/hello: base64url(HMAC-SHA256(secret, label NUL nonce NUL purpose))[:43].
+def _norm_host(host):
+    """Normal form of an IP literal for the hello message (SEC-a2): lowercase, no zone id, IPv4-mapped IPv6 as IPv4,
+    RFC 5952 for IPv6. Anything that is not an IP literal (hostname, empty, brackets, leading zeros) raises ValueError."""
+    if type(host) is not str or not host:
+        raise ValueError("endpoint host is not an IP literal")
+    ip = ipaddress.ip_address(host.split("%")[0])
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ip)
 
-    Raises when no secret is set. The fixed label and the NUL separators keep this domain-separated from the
-    go2rtc derivations, so no nonce or purpose can make it return either of those passwords.
+
+def _norm_port(port):
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("endpoint port is not a port number")
+    return str(port)
+
+
+def hello_proof(nonce_bytes, purpose, server, client):
+    """D-18 v2 proof for GET /api/app/hello, bound to the connection the request arrived on:
+    base64url(HMAC-SHA256(secret, label NUL nonce NUL purpose NUL serverHost NUL serverPort NUL clientHost NUL
+    clientPort))[:43]. Ports are 1-65535 (0 is refused). server and client are (host, port) pairs, ASGI scope["server"] and scope["client"].
+
+    Raises RuntimeError when no secret is set and ValueError when an endpoint is missing or not an IP literal and port.
+    The fixed label and the NUL separators keep this domain-separated from the go2rtc derivations, so no nonce or
+    purpose can make it return either of those passwords.
     """
     if _KEY is None:
         raise RuntimeError("no app secret is set")
-    msg = _HELLO_LABEL + b"\x00" + bytes(nonce_bytes) + b"\x00" + purpose.encode("ascii")
+    try:
+        (sh, sp), (ch, cp) = server, client
+    except (TypeError, ValueError):
+        raise ValueError("endpoint is not a (host, port) pair") from None
+    fields = [_norm_host(sh), _norm_port(sp), _norm_host(ch), _norm_port(cp)]
+    msg = b"\x00".join([_HELLO_LABEL, bytes(nonce_bytes), purpose.encode("ascii")] + [f.encode("ascii") for f in fields])
     mac = hmac.new(_KEY, msg, hashlib.sha256).digest()
     return base64.urlsafe_b64encode(mac).decode("ascii").rstrip("=")[:43]
