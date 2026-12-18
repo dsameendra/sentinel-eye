@@ -37,6 +37,7 @@ change logged here.
 | U-04 | `mac/U-04` (PR #18) | `docs/mac/frozen/U-04.md` on that branch | frozen |
 | U-11 | `mac/U-11` (PR #17) | `docs/mac/frozen/U-11.md` on that branch | frozen |
 | U-97 | `mac/u97-pin` | `docs/mac/frozen/U-97.md` | frozen |
+| U-20 | `mac/u20-contracts` | `docs/mac/frozen/U-20.md` | frozen |
 
 The hash files live on the unit branches and arrive in `macapp` with each unit's merge. Branch names are as reported by the
 orchestrator; the spec-writer did not verify them (no shell).
