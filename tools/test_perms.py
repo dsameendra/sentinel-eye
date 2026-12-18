@@ -16,6 +16,7 @@ data/, a recorder or the real go2rtc.
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -113,8 +114,11 @@ def run_case(what, secret, umask, chmod, preexist=None, premode=0o666):
     data.mkdir(mode=0o700)
     fake = scratch / "go2rtc-fake"
     marker = scratch / "launch.log"
-    # records the config's mode when go2rtc "reads" it (BSD stat, then GNU stat), then stays alive
-    fake.write_text('#!/bin/sh\n{ stat -f %Lp "$2" 2>/dev/null || stat -c %a "$2"; } >> "' + str(marker) + '"\nexec sleep 300\n')
+    # records the config's mode (octal, as %Lp/%a print it) when go2rtc "reads" it, then stays alive. Uses the test's own
+    # interpreter, not stat: BSD `stat -f` is the mode format but on GNU `stat -f` means filesystem status and succeeds.
+    rec = "import os,sys;print(format(os.stat(sys.argv[1]).st_mode & 0o777, 'o'))"
+    fake.write_text("#!/bin/sh\n" + shlex.quote(sys.executable) + " -c " + shlex.quote(rec) + ' "$2" >> "' + str(marker)
+                    + '"\nexec sleep 300\n')
     fake.chmod(0o755)
     target = data / ("go2rtc.yaml" if what == "go2rtc" else "export_signing_key.pem")
     if preexist is not None:
