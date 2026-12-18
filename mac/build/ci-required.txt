@@ -5,3 +5,4 @@
 mac/build/pins.env
 mac/SentinelEye/Resources/guardian.py
 mac/SentinelEye/Resources/launch.py
+tools/fetch_go2rtc.sh
