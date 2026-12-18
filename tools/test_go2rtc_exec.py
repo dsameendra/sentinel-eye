@@ -148,7 +148,16 @@ def run(scratch):
              "quote_settings": [PY, RLY, '/x"y/settings.json'],
              "nl_python": ["/a\nb/python", RLY, SET], "nl_relay": [PY, "/a\nb/h.py", SET], "nl_settings": [PY, RLY, "/a\nb/s.json"],
              "cr_python": ["/a\rb/python", RLY, SET], "cr_relay": [PY, "/a\rb/h.py", SET], "cr_settings": [PY, RLY, "/a\rb/s.json"]}
-    refused = [k for k in paths if k.startswith(("quote_", "nl_", "cr_"))]
+    # red-team F1-F4: with the secret set, `#`, `{`, `}` and bytes that are not UTF-8 are refused like `"` and newline
+    bad_kinds = {"wshash": "/a b#c/%s", "hash": "/a#b/%s", "brace": "/a{output}b/%s", "cbrace": "/a}b/%s",
+                 "surrogate": "/a\udc80b/%s"}
+    base_names = (PY.rsplit("/", 1)[1], RLY.rsplit("/", 1)[1], SET.rsplit("/", 1)[1])
+    for kind, tpl in bad_kinds.items():
+        for i, pos in enumerate(("python", "relay", "settings")):
+            trip = [PY, RLY, SET]
+            trip[i] = tpl % base_names[i]
+            paths[f"bad_{kind}_{pos}"] = trip
+    refused = [k for k in paths if k.startswith(("quote_", "nl_", "cr_", "bad_"))]
     spec = {"paths": paths}
 
     def trio(p, q=lambda x: x):
@@ -204,6 +213,20 @@ def run(scratch):
     check("set: render_config carries the quoted strings", st["render_spaced"] == exp, st["render_spaced"])
 
     # ---- desired_streams omits an unquotable stream and does not log the path
+    omit_cases = []
+    for kind, tpl in bad_kinds.items():
+        for i, pos in enumerate(("python", "relay", "settings")):
+            trip = [PY, RLY, SET]
+            trip[i] = tpl.replace("/a", "/LEAKTOKEN9", 1) % base_names[i]
+            omit_cases.append((f"{kind} {pos}", trip))
+    for k, bad in omit_cases:
+        r, out = run_child("omit", {"paths": {"bad": bad}}, True, scratch)
+        check(f"set: bad {k} path: desired_streams omits the channel's streams, no exception",
+              r is not None and r["err"] is None and r["streams"] == [], r or out[-300:])
+        if r:
+            check(f"set: bad {k} path: nothing printed or logged contains the path",
+                  "LEAKTOKEN9" not in r["printed"] + r["logged"] + (r["rendered"] or "") and "streams: {}" in (r["rendered"] or ""),
+                  (r["printed"] + r["logged"])[:200])
     for k, bad in (("python", ["/LEAKTOKEN9 \"x/python", RLY, SET]), ("relay", [PY, "/LEAKTOKEN9\nx/h.py", SET]),
                    ("settings", [PY, RLY, "/LEAKTOKEN9 \"x/s.json"])):
         r, out = run_child("omit", {"paths": {"bad": bad}}, True, scratch)

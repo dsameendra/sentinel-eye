@@ -154,6 +154,50 @@ def e2e(go2rtc_bin, scratch, label, secret, dirname, expect_run):
     check(f"{label}: no injected command ran", not inj, inj)
 
 
+def e2e_refused(go2rtc_bin, scratch, label, dirname):
+    """Secret set, settings path under a dir with `#` (red-team F1): the channel is refused and absent, and go2rtc,
+    which would otherwise die on the '#' in its config, stays up on the preload-only config."""
+    base = scratch / label
+    d = base / dirname
+    d.mkdir(parents=True)
+    fake = d / "python"
+    fake.write_text(FAKE)
+    fake.chmod(0o755)
+    relay, st = base / "hikrelay.py", d / "settings.json"
+    relay.write_text("")
+    st.write_text("{}")
+    cfg = base / "go2rtc.yaml"
+    work = base / "cwd"
+    work.mkdir()
+    res, out = run_child("render", {"paths": {"p": [str(fake), str(relay), str(st)]}, "config": str(cfg)}, True, scratch)
+    if res is None:
+        check(f"{label}: render the config", False, out[-300:])
+        return
+    log = open(base / "go2rtc.log", "wb")
+    p = subprocess.Popen([go2rtc_bin, "-config", str(cfg)], stdout=log, stderr=subprocess.STDOUT,
+                         env={"PATH": "/usr/bin:/bin", "HOME": str(base)}, cwd=str(work))
+    try:
+        api = f"http://127.0.0.1:{PORTS['SENTINEL_API_PORT']}"
+        body = None
+        for _ in range(60):
+            try:
+                body = urllib.request.urlopen(api + "/api/streams", timeout=1).read().decode()
+                break
+            except Exception:   # noqa: BLE001
+                time.sleep(0.1)
+        check(f"{label}: go2rtc answers /api/streams", body is not None, (base / "go2rtc.log").read_text()[-300:])
+        time.sleep(0.5)
+        check(f"{label}: go2rtc is still alive after start", p.poll() is None, (base / "go2rtc.log").read_text()[-300:])
+        check(f"{label}: the refused channel is absent from the streams", body is not None and "c1_" not in body, body)
+    finally:
+        p.terminate()
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        log.close()
+
+
 def main():
     if sys.platform != "darwin":
         print("SKIP: macOS only")
@@ -176,6 +220,7 @@ def run(scratch):
         e2e(g2, scratch, "e2e set, $ ; ` ' \\ ( ) in the dir name", True,
             "we ird $x; `touch INJ2` $(touch INJ) 'q' \\z", True)
         e2e(g2, scratch, "e2e unset, `sp ace` dir", False, "sp ace", False)
+        e2e_refused(g2, scratch, "e2e set, `d x#y` dir refused", "d x#y")
 
 
 if __name__ == "__main__":
