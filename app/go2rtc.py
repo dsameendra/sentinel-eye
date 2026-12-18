@@ -45,8 +45,13 @@ def _exec_arg(path) -> str:
     p = str(path)
     if not appsecret.enabled():
         return p
-    if '"' in p or "\n" in p or "\r" in p:
-        raise ValueError("an exec path contains a quote or newline and cannot be quoted for go2rtc")
+    # go2rtc cuts sources at `#` and panics on the unbalanced quote; `{output}` is a go2rtc template
+    try:
+        p.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("an exec path cannot be passed to go2rtc") from None
+    if any(ch in p for ch in '"\n\r#{}'):
+        raise ValueError("an exec path contains a character go2rtc cannot take and cannot be quoted for it")
     return f'"{p}"' if any(ch.isspace() for ch in p) else p
 
 
