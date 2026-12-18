@@ -267,8 +267,14 @@ def main():
           body(R[("plain", "no proxy header")]).get("proof") == oracle(SECRET, nonce, "http", base_s, base_c))
     prf = {k: body(R[("sens", k)]).get("proof") for k in ("base", "server host", "server port", "client host",
                                                          "client port", "swapped", "http", "ws")}
+    # "http" repeats the base query (p=http) with the same endpoints: identical inputs must give the identical proof
+    # (determinism), so only "ws" varies the purpose.
     check("every endpoint field, the swap and the purpose each change the proof",
-          all(prf[k] and prf[k] != prf["base"] for k in prf if k != "base"), prf)
+          all(prf[k] and prf[k] != prf["base"] for k in prf if k not in ("base", "http")), prf)
+    check("same inputs twice give the same proof (determinism, purpose http)",
+          bool(prf["base"]) and prf["http"] == prf["base"], prf)
+    check("purpose ws proof equals the oracle for ws",
+          prf["ws"] == oracle(SECRET, nonce, "ws", base_s, base_c))
     check("each changed-field proof equals the oracle for that endpoint pair",
           prf["server host"] == oracle(SECRET, nonce, "http", ("127.0.0.2", 8007), base_c)
           and prf["server port"] == oracle(SECRET, nonce, "http", ("127.0.0.1", 8008), base_c)
