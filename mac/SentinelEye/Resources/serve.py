@@ -11,11 +11,19 @@ is bound; a refusal is one line, a non-zero exit and no listener. The environmen
 """
 import argparse
 import ipaddress
+import logging
 import os
 import socket
 import sys
 
 import uvicorn
+
+
+class _NoHelloLines(logging.Filter):
+    """Drops uvicorn access-log records for /api/app/hello (their request line holds the nonce)."""
+
+    def filter(self, record):
+        return "/api/app/hello" not in record.getMessage()
 
 
 def refuse(why):
@@ -76,6 +84,10 @@ def main(argv):
 
     import server   # flat import: launch.py put Resources/app first on sys.path
     config = uvicorn.Config(server.app, proxy_headers=False, log_level="info")
+    # Why: the hello nonce and proof travel in the request line, and SEC-a2 Hygiene says they are never logged. The
+    # frozen test wants the other requests to stay in the access log, so only hello lines are dropped (access_log=False
+    # would hide everything). Config() has already configured the uvicorn.access logger, so the filter goes on after it.
+    logging.getLogger("uvicorn.access").addFilter(_NoHelloLines())
     uvicorn.Server(config).run(sockets=sockets)
 
 
