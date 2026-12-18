@@ -69,31 +69,42 @@ def check(name, ok, extra=""):
 class Fx:
     """A launched fixture. `lines` holds every stdout line read up to READY (or until it died / timed out)."""
 
-    def __init__(self, *args, timeout=40.0):
+    def __init__(self, *args, timeout=40.0, script=None):
         self.args = list(args)
         self.lines = []
         self.port = None
         self.err = ""
-        if not os.path.exists(FIXTURE):
+        script = script or FIXTURE
+        if not os.path.exists(script):
             self.p = None
-            self.err = f"No such file: {FIXTURE}"
+            self.err = f"No such file: {script}"
             return
-        self.p = subprocess.Popen([sys.executable, FIXTURE, *args], cwd=ROOT, stdin=subprocess.DEVNULL,
+        self.p = subprocess.Popen([sys.executable, script, *args], cwd=ROOT, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        # Read the raw fd and split lines here. Never mix select() on the fd with readline() on p.stdout: the
+        # buffered wrapper can swallow several lines in one read and strand READY where select() cannot see it
+        # (logged change, docs/mac/FROZEN.md). Line timing and chunking no longer matter.
+        fd = self.p.stdout.fileno()
+        buf = b""
+        done = False
         end = time.time() + timeout
-        while time.time() < end:
-            r, _, _ = select.select([self.p.stdout], [], [], 0.2)
+        while not done and time.time() < end:
+            r, _, _ = select.select([fd], [], [], 0.2)
             if r:
-                line = self.p.stdout.readline()
-                if not line:
+                chunk = os.read(fd, 65536)
+                if not chunk:
                     break
-                line = line.rstrip("\n")
-                self.lines.append(line)
-                if line.startswith("READY "):
-                    parts = line.split(" ")
-                    if len(parts) == 2 and parts[1].isdigit():
-                        self.port = int(parts[1])
-                    break
+                buf += chunk
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    line = raw.decode("utf-8", "replace").rstrip("\r")
+                    self.lines.append(line)
+                    if line.startswith("READY "):
+                        parts = line.split(" ")
+                        if len(parts) == 2 and parts[1].isdigit():
+                            self.port = int(parts[1])
+                        done = True
+                        break
             elif self.p.poll() is not None:
                 break
 
@@ -388,8 +399,27 @@ def check_fixed_port():
         f.stop()
 
 
+def check_reader_one_burst():
+    """The reader must see READY even when DATA, KEYFRAME and READY arrive in ONE write with no delay."""
+    d = tempfile.mkdtemp(prefix="se-fixture-reader-")
+    fake = os.path.join(d, "fake_fixture.py")
+    with open(fake, "w") as fh:
+        fh.write("import os, sys, time\n"
+                 "os.write(1, b'DATA /tmp/x\\nKEYFRAME ch2 250000 " + "0" * 64 + "\\nREADY 4321\\n')\n"
+                 "time.sleep(30)\n")
+    f = Fx(script=fake, timeout=10.0)
+    try:
+        check("reader: DATA, KEYFRAME and READY in one write, no delay: READY is seen",
+              f.ready and f.port == 4321, f.lines)
+        check("reader: all three lines kept in order, READY last",
+              [l.split(" ")[0] for l in f.lines] == ["DATA", "KEYFRAME", "READY"], f.lines)
+    finally:
+        f.stop()
+
+
 def main():
     check_cli()
+    check_reader_one_burst()
     if not os.path.exists(FIXTURE):
         print(f"FAIL fixture missing: No such file: {FIXTURE}")
         print(f"\n{sum(PASS)}/{len(PASS)} passed")
