@@ -19,6 +19,7 @@ import sys
 
 RESOURCES = os.path.dirname(os.path.realpath(__file__))
 APP_DIR = os.path.join(RESOURCES, "app")
+APP_REAL = os.path.realpath(APP_DIR)
 
 
 def refuse(why):
@@ -51,12 +52,24 @@ def main(argv):
         if not os.path.isfile(path):
             refuse("script not found")
     else:
-        try:
-            found = importlib.util.find_spec(target) is not None
-        except Exception:      # find_spec imports parent packages, whose code can raise anything (RuntimeError, ...)
-            found = False      # one fixed line, never a traceback or the exception text (it may name paths)
-        if not found:
-            refuse("module not found")
+        # Only uvicorn and the app's own modules may run as `module`: otherwise a caller could start any stdlib entry
+        # point (http.server, pdb, code, ...) with the backend's environment, which holds the app secret. The check
+        # looks at where the spec points; the module itself is not imported (a dotted name imports its parents).
+        if target != "uvicorn":
+            try:
+                spec = importlib.util.find_spec(target)
+                origin = os.path.realpath(spec.origin) if spec is not None and spec.origin else ""
+                ok = os.path.isfile(origin) and os.path.commonpath([APP_REAL, origin]) == APP_REAL
+            except Exception:      # find_spec imports parent packages, whose code can raise anything
+                ok = False         # one fixed line, never a traceback or the exception text (it may name paths)
+            if not ok:
+                refuse("module not allowed")
+        else:
+            try:
+                if importlib.util.find_spec(target) is None:
+                    refuse("module not found")
+            except Exception:
+                refuse("module not found")
 
     if mode == "script":
         sys.argv = [path] + rest

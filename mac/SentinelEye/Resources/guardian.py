@@ -52,8 +52,22 @@ def _others_in_group(pgid):
     return False
 
 
+def _say(msg):
+    """Write one line to stderr, never raising. Our stderr can be a pipe whose reader is gone (BrokenPipeError, or EPIPE):
+    teardown must not depend on being able to report, so a failed write is dropped."""
+    try:
+        os.write(2, (msg + "\n").encode("utf-8", "replace"))
+    except OSError:
+        pass
+
+
+def _fail(msg):
+    _say(f"guardian: {msg}")
+    sys.exit(1)
+
+
 def _usage(msg):
-    sys.exit(f"guardian: {msg}")
+    _fail(msg)
 
 
 def main(argv=None):
@@ -84,10 +98,10 @@ def main(argv=None):
     try:
         kq.control(ev, 0, 0)
     except OSError:
-        sys.exit(f"guardian: app pid {app_pid} already gone")      # NOTE_EXIT can't attach to a dead pid
+        _fail(f"app pid {app_pid} already gone")      # NOTE_EXIT can't attach to a dead pid
     # Close the race between "app spawned us" and "kqueue attached": if the app died in between we were reparented.
     if os.getppid() != app_pid:
-        sys.exit("guardian: app already gone")
+        _fail("app already gone")
 
     # Build the child environment, then drop the secret from our own: from here on a crash dump or a child of ours
     # that inherited os.environ (we have none) could not leak it.
@@ -99,8 +113,7 @@ def main(argv=None):
         child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, env=child_env, close_fds=True)
     except OSError:
         # One fixed line: the OSError text names the command path, which we do not echo. Only we are in the group.
-        print("guardian: cannot start backend", file=sys.stderr, flush=True)
-        sys.exit(1)
+        _fail("cannot start backend")
     reason = "running"
     try:
         kq.control([select.kevent(child.pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
@@ -121,7 +134,7 @@ def main(argv=None):
                 break
         if child.poll() is not None and reason == "running":
             reason = "backend-exit"
-    print(f"guardian: {reason}; tearing down group {pgid}", file=sys.stderr, flush=True)
+    _say(f"guardian: {reason}; tearing down group {pgid}")
 
     # TERM goes to the whole group whether or not the backend is still running: a grandchild (go2rtc, ffmpeg) may need
     # the grace period to finish a file after the backend itself already exited.
