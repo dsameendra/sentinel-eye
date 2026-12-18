@@ -148,7 +148,7 @@ def _norm_host(host):
 
 
 def _norm_port(port):
-    if type(port) is not int or not 0 <= port <= 65535:
+    if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("endpoint port is not a port number")
     return str(port)
 
@@ -156,7 +156,7 @@ def _norm_port(port):
 def hello_proof(nonce_bytes, purpose, server, client):
     """D-18 v2 proof for GET /api/app/hello, bound to the connection the request arrived on:
     base64url(HMAC-SHA256(secret, label NUL nonce NUL purpose NUL serverHost NUL serverPort NUL clientHost NUL
-    clientPort))[:43]. server and client are (host, port) pairs, ASGI scope["server"] and scope["client"].
+    clientPort))[:43]. Ports are 1-65535 (0 is refused). server and client are (host, port) pairs, ASGI scope["server"] and scope["client"].
 
     Raises RuntimeError when no secret is set and ValueError when an endpoint is missing or not an IP literal and port.
     The fixed label and the NUL separators keep this domain-separated from the go2rtc derivations, so no nonce or

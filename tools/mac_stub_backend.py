@@ -47,6 +47,12 @@ def norm_host(h):
     return str(ip)
 
 
+def norm_port(p):
+    if type(p) is not int or not 1 <= p <= 65535:
+        raise ValueError("port")
+    return str(p)
+
+
 def b64u_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
@@ -102,7 +108,7 @@ class State:
             if h in PROXY_HEADERS or h.startswith("x-forwarded-"):
                 return 400, {"detail": "Bad hello"}
         try:
-            fields = [norm_host(server[0]), str(server[1]), norm_host(client[0]), str(client[1])]
+            fields = [norm_host(server[0]), norm_port(server[1]), norm_host(client[0]), norm_port(client[1])]
         except (ValueError, IndexError, TypeError):
             return 400, {"detail": "Bad hello"}
         msg = b"\0".join([HELLO_LABEL, nb, p.encode()] + [f.encode() for f in fields])
