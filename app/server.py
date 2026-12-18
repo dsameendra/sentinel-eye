@@ -1,5 +1,5 @@
 """Sentinel Eye web server: UI, settings API, connection test, and a WebSocket proxy to go2rtc."""
-import asyncio, datetime, json, re, threading
+import asyncio, base64, datetime, json, re, threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -8,12 +8,13 @@ from urllib.parse import quote, urlparse
 import websockets
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
 import auth
+import appsecret
 import auth_api
 import coverage
 import db
@@ -89,7 +90,9 @@ async def lifespan(app):
     p.stop()
 
 
-app = FastAPI(title="Sentinel Eye", lifespan=lifespan)
+# Why: the API docs are closed (404) when the macOS app started this backend (H-5); unset keeps FastAPI's defaults.
+_DOCS = {"docs_url": None, "redoc_url": None, "openapi_url": None} if appsecret.enabled() else {}
+app = FastAPI(title="Sentinel Eye", lifespan=lifespan, **_DOCS)
 app.middleware("http")(auth_api.gate)
 
 
@@ -314,6 +317,27 @@ async def discover(req: TestRequest):
         return {"channels": await run_in_threadpool(hikrelay.discover, conn)}
     except hikrelay.RelayError as e:
         raise HTTPException(400, str(e))
+
+
+if appsecret.enabled():
+    # Why: D-18 mutual authentication. The macOS app asks every connection to prove it reached the real backend
+    # before sending any credential, so this must answer without one (PUBLIC in auth_api). It is registered only
+    # when the secret is set; otherwise the path is an unknown /api/ path as before.
+    _HELLO_N = re.compile(r"[A-Za-z0-9_-]{43}")
+
+    @app.get("/api/app/hello")
+    def app_hello(request: Request):
+        qs = request.query_params.multi_items()
+        n = [v for k, v in qs if k == "n"]
+        p = [v for k, v in qs if k == "p"]
+        if len(n) != 1 or len(p) != 1 or p[0] not in ("http", "ws") or not _HELLO_N.fullmatch(n[0]):
+            return JSONResponse({"error": "bad request"}, status_code=400, headers={"Cache-Control": "no-store"})
+        raw = base64.urlsafe_b64decode(n[0] + "=")
+        # canonical only: the last character's unused bits must be zero, so one nonce has one spelling
+        if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != n[0]:
+            return JSONResponse({"error": "bad request"}, status_code=400, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"proof": appsecret.hello_proof(raw, p[0]), "purpose": p[0]},
+                            headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/status")
