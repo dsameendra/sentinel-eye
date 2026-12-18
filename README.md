@@ -285,7 +285,9 @@ the browser itself refuses a CDN, a remote font or a request to another host.
   macOS; native Linux (x86_64/arm64) is supported by `run.sh` but hasn't been verified yet.
 - **Optional:** `SENTINEL_FFMPEG` / `SENTINEL_FFPROBE` (absolute paths) make the backend use those binaries instead
   of `ffmpeg` / `ffprobe` from `PATH`, and point go2rtc at the same ffmpeg. Unset (the default) changes nothing.
-  A set value that is not an absolute path to an executable stops the backend at startup. The macOS app uses this
+  A set value that is not an absolute path to an executable stops the backend at startup.
+  `SENTINEL_GO2RTC` (same rules) picks the go2rtc binary instead of `bin/go2rtc`, and `SENTINEL_WEBRTC_BIND` (an IPv4
+  address such as `127.0.0.1`) binds go2rtc's WebRTC listener to it instead of every interface; unset changes nothing. The macOS app uses this
   to run its bundled copies. Set both variables together; the paths must not contain whitespace.
 - **Optional:** `SENTINEL_VERSION` (1-64 characters of `A-Za-z0-9._+-`) is the app version written into export
   manifests, and stops the backend running `git`. Unset (the default) keeps today's `git describe`; with no `.git`
