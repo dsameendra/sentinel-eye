@@ -41,6 +41,7 @@ final class FixtureProcess: @unchecked Sendable {
     private var buffer = Data()
     private let ready = DispatchSemaphore(value: 0)
     private var signalled = false
+    private let exited = DispatchSemaphore(value: 0)
 
     static var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -73,6 +74,9 @@ final class FixtureProcess: @unchecked Sendable {
             if d.isEmpty { h.readabilityHandler = nil; self.ready.signal(); return }
             self.consume(d)
         }
+        // Logged change: exit is observed through terminationHandler (set before run) so stop() never
+        // blocks in waitUntilExit, which could miss the child's exit and spin its run loop forever.
+        process.terminationHandler = { [exited] _ in exited.signal() }
         try process.run()
         if ready.wait(timeout: .now() + timeout) == .timedOut || port == 0 {
             stop()
@@ -107,9 +111,14 @@ final class FixtureProcess: @unchecked Sendable {
         return nil
     }
 
+    /// Bounded: SIGTERM, then SIGKILL after 5 s, then give up after 5 s more. Never blocks forever.
     func stop() {
-        if process.isRunning { process.terminate() }
-        process.waitUntilExit()
+        guard process.processIdentifier != 0, process.isRunning else { return }
+        process.terminate()
+        if exited.wait(timeout: .now() + 5) == .timedOut {
+            kill(process.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + 5)
+        }
     }
 
     deinit { if process.isRunning { process.terminate() } }
