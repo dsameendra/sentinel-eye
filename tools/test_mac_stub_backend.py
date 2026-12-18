@@ -17,6 +17,8 @@ import hashlib
 import hmac
 import json
 import os
+import http.client
+import ipaddress
 import shutil
 import socket
 import subprocess
@@ -201,18 +203,61 @@ nonce = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
 nb = base64.urlsafe_b64decode(nonce + "=")
 
 
-def proof(purpose):
-    msg = b"sentinel-eye/app-hello/v1\0" + nb + b"\0" + purpose.encode()
+def norm_host(h):
+    """D-18 rev 2 normaliser (SPEC SEC-a2): IP literal, zone stripped, IPv4-mapped converted to IPv4, RFC 5952 compressed."""
+    ip = ipaddress.ip_address(h.split("%")[0])
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ip)
+
+
+def proof(purpose, server, client, label=b"sentinel-eye/app-hello/v2"):
+    """v2: HMAC(ASCII secret, label NUL nonceBytes NUL purpose NUL serverHost NUL serverPort NUL clientHost NUL clientPort)."""
+    msg = (label + b"\0" + nb + b"\0" + purpose.encode() + b"\0" + norm_host(server[0]).encode() + b"\0"
+           + str(server[1]).encode() + b"\0" + norm_host(client[0]).encode() + b"\0" + str(client[1]).encode())
     return base64.urlsafe_b64encode(hmac.new(key, msg, hashlib.sha256).digest()).rstrip(b"=").decode()[:43]
+
+
+def hello(port, p, headers=None):
+    """GET the hello on a fresh TCP connection; returns (status, body, client endpoint, server endpoint) from the socket."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        c.connect()
+        cli, srv = c.sock.getsockname()[:2], c.sock.getpeername()[:2]
+        c.request("GET", f"/api/app/hello?n={nonce}&p={p}", headers=headers or {})
+        r = c.getresponse()
+        raw = r.read()
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = raw
+        return r.status, body, cli, srv
+    finally:
+        c.close()
 
 
 s = Stub("--scenario", "admin", "--secret", secret)
 try:
+    seen = {}
     for p in ("http", "ws"):
-        code, body = call(s.port, "GET", f"/api/app/hello?n={nonce}&p={p}")
-        check(f"hello p={p}: 200 with the SEC-a2 proof",
-              code == 200 and isinstance(body, dict) and body.get("proof") == proof(p) and body.get("purpose") == p)
-    check("hello proof differs per purpose", proof("http") != proof("ws"))
+        code, body, cli, srv = hello(s.port, p)
+        seen[p] = (cli, srv, body)
+        check(f"hello p={p}: 200 with the v2 channel-bound proof of this connection's own endpoints (D-18 rev 2)",
+              code == 200 and isinstance(body, dict) and body.get("proof") == proof(p, srv, cli) and body.get("purpose") == p)
+        check(f"hello p={p}: the v1 proof is not the answer",
+              isinstance(body, dict) and body.get("proof") != proof(p, srv, cli, label=b"sentinel-eye/app-hello/v1"))
+    check("hello proof differs per purpose", seen["http"][2]["proof"] != seen["ws"][2]["proof"])
+    check("the server endpoint is 127.0.0.1:<the stub's port>", seen["http"][1] == ("127.0.0.1", s.port))
+    c1, c2 = hello(s.port, "http"), hello(s.port, "http")
+    check("two connections have different client ports and different proofs for one nonce",
+          c1[2][1] != c2[2][1] and c1[1]["proof"] != c2[1]["proof"]
+          and c1[1]["proof"] == proof("http", c1[3], c1[2]) and c2[1]["proof"] == proof("http", c2[3], c2[2]))
+    check("a proof computed for another client port does not match this connection's",
+          c1[1]["proof"] != proof("http", c1[3], (c1[2][0], c1[2][1] + 1)))
+    for hname, hval in (("X-Forwarded-For", "10.9.9.9"), ("Forwarded", "for=10.9.9.9")):
+        code, body, _, _ = hello(s.port, "http", headers={hname: hval})
+        check(f"hello with {hname}: 400 and no proof (like the real backend)",
+              code == 400 and "proof" not in (body if isinstance(body, dict) else {}))
     code, body = call(s.port, "GET", f"/api/app/hello?n={nonce}&p=http")
     check("the secret never appears in a hello answer", secret not in json.dumps(body))
 finally:
