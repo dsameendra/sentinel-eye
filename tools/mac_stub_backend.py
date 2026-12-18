@@ -13,13 +13,14 @@ A routes file is a JSON list of entries, tried in file-name order, then list ord
   match       optional dict; every pair must equal the same key of the JSON request body
   status      HTTP status (default 200); body: JSON answer (default null -> empty body); delay_ms: sleep before answering
 No entry matches -> 404 {"detail": "Not Found"}. Built-ins: GET /__stub/requests -> {"count": N} (all requests served so
-far, that one included) and, with --secret, GET /api/app/hello?n=<nonce>&p=http|ws -> the SEC-a2 / D-18 proof (the real
+far, that one included) and, with --secret, GET /api/app/hello?n=<nonce>&p=http|ws -> the SEC-a2 / D-18 rev 2 proof bound to the request's own socket endpoints (the real
 client path); without --secret the hello path is a plain 404. Binds 127.0.0.1 only, no outbound calls.
 """
 import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import re
 import sys
@@ -32,7 +33,18 @@ from urllib.parse import parse_qs, urlparse
 SCENARIOS = ("none", "anon-noaccounts", "anon-accounts", "viewer", "operator", "admin", "admin-limited",
              "device-viewer", "bypass-viewer")
 MAX_BODY = 1024 * 1024   # a request body above this answers 413 unread
-HELLO_LABEL = b"sentinel-eye/app-hello/v1\0"
+HELLO_LABEL = b"sentinel-eye/app-hello/v2"
+
+
+PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-client-ip",
+                 "x-original-forwarded-for", "x-cluster-client-ip", "fastly-client-ip", "forwarded-for", "via")
+
+
+def norm_host(h):
+    ip = ipaddress.ip_address(h.split("%")[0])
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ip)
 
 
 def b64u_decode(s: str) -> bytes:
@@ -77,7 +89,7 @@ class State:
             return e
         return None
 
-    def hello(self, query):
+    def hello(self, query, server, client, headers=()):
         n, p = query.get("n", [""])[0], query.get("p", [""])[0]
         try:
             nb = b64u_decode(n)
@@ -85,7 +97,16 @@ class State:
             nb = b""
         if len(n) != 43 or len(nb) != 32 or p not in ("http", "ws"):
             return 400, {"detail": "Bad hello"}
-        mac = hmac.new(self.key, HELLO_LABEL + nb + b"\0" + p.encode(), hashlib.sha256).digest()
+        for h in headers:   # a proxy header would let a relay claim other endpoints (U-12 list)
+            h = h.lower()
+            if h in PROXY_HEADERS or h.startswith("x-forwarded-"):
+                return 400, {"detail": "Bad hello"}
+        try:
+            fields = [norm_host(server[0]), str(server[1]), norm_host(client[0]), str(client[1])]
+        except (ValueError, IndexError, TypeError):
+            return 400, {"detail": "Bad hello"}
+        msg = b"\0".join([HELLO_LABEL, nb, p.encode()] + [f.encode() for f in fields])
+        mac = hmac.new(self.key, msg, hashlib.sha256).digest()
         return 200, {"proof": base64.urlsafe_b64encode(mac).rstrip(b"=").decode()[:43], "purpose": p}
 
 
@@ -128,7 +149,7 @@ def make_handler(state: State):
             if u.path == "/__stub/requests" and method == "GET":
                 return self.send_json(200, {"count": count, "scenario": state.scenario})
             if u.path == "/api/app/hello" and method == "GET" and state.key is not None:
-                code, b = state.hello(parse_qs(u.query))
+                code, b = state.hello(parse_qs(u.query), self.connection.getsockname(), self.connection.getpeername(), self.headers.keys())
                 return self.send_json(code, b, {"Cache-Control": "no-store"})
             e = state.find(method, u.path, body)
             if e is None:
