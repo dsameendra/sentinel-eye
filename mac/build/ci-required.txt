@@ -4,5 +4,6 @@
 # hashFiles-guarded steps from silently skipping after the files were deleted or renamed.
 mac/SentinelEye/Resources/guardian.py
 mac/SentinelEye/Resources/launch.py
+mac/SentinelEye/Resources/serve.py
 mac/build/pins.env
 tools/fetch_go2rtc.sh

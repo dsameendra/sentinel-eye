@@ -336,8 +336,15 @@ if appsecret.enabled():
         # canonical only: the last character's unused bits must be zero, so one nonce has one spelling
         if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != n[0]:
             return JSONResponse({"error": "bad request"}, status_code=400, headers={"Cache-Control": "no-store"})
-        return JSONResponse({"proof": appsecret.hello_proof(raw, p[0]), "purpose": p[0]},
-                            headers={"Cache-Control": "no-store"})
+        # Why: the proof is bound to THIS connection's endpoints (D-18 rev 2), so a relay between app and backend
+        # cannot produce one the app accepts. A proxy header would let a relay claim other endpoints: refuse it.
+        if auth_api._has_proxy_marks(request):
+            return JSONResponse({"error": "bad request"}, status_code=400, headers={"Cache-Control": "no-store"})
+        try:
+            proof = appsecret.hello_proof(raw, p[0], request.scope.get("server"), request.scope.get("client"))
+        except ValueError:   # a missing, non-IP or malformed endpoint: no proof
+            return JSONResponse({"error": "bad request"}, status_code=400, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"proof": proof, "purpose": p[0]}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/status")

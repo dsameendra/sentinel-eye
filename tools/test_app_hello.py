@@ -1,10 +1,16 @@
-"""App hello endpoint GET /api/app/hello (U-91; docs/mac/SPEC.md D-18 / SEC-a2, AC-021, AC-904, M-008, M-011).
+"""App hello endpoint GET /api/app/hello (U-91, reworked for v2 in U-98; docs/mac/SPEC.md D-18 rev 2 / SEC-a2, AC-021,
+AC-025, AC-904, M-008, M-011).
 
 appsecret reads its environment once at import, so every secret configuration runs in its own child interpreter
 (this file with --child) with a scratch SENTINEL_DATA; the parent holds the oracle, written from the spec:
 
   proof = base64url(HMAC-SHA256(key = ASCII bytes of the secret,
-                                msg = "sentinel-eye/app-hello/v1" 0x00 nonceBytes 0x00 purposeASCII))[0:43]
+                                msg = "sentinel-eye/app-hello/v2" 0x00 nonceBytes 0x00 purposeASCII
+                                      0x00 serverHost 0x00 serverPort 0x00 clientHost 0x00 clientPort))[0:43]
+
+(v2, D-18 rev 2: the four endpoint fields are the connection's own scope["server"] / scope["client"], normalised.
+The in-process client here is built with base_url http://127.0.0.1:8007 and client=(peer, 50000), so the endpoints are
+known. The v1 label never validates. Vectors for IPv6, IPv4-mapped, zone ids and rejects: tools/test_hello_v2.py.)
 
 The parent computes every expected proof itself (never by importing the backend) and also pins literal vectors.
 Secret UNSET: the path must answer exactly like an unknown /api/ path, and routes / ROUTE_ROLES / PUBLIC must be
@@ -35,7 +41,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 BASELINE = os.path.join(HERE, "fixtures", "hello_unset_baseline.json")
 HELLO = "/api/app/hello"
-LABEL = "sentinel-eye/app-hello/v1"
+LABEL = "sentinel-eye/app-hello/v2"
+OLD_LABEL = "sentinel-eye/app-hello/v1"      # withdrawn by D-18 rev 2: must never validate
+SERVER_EP = ("127.0.0.1", 8007)
+CLIENT_PORT = 50000
 API_LABEL = "sentinel-eye/go2rtc-api/v1"
 RTSP_LABEL = "sentinel-eye/go2rtc-rtsp/v1"
 PW = "correct horse battery"
@@ -53,8 +62,11 @@ def hmac43(key, msg):
     return b64u(hmac.new(key, msg, hashlib.sha256).digest())[:43]
 
 
-def expect_proof(secret, nonce_bytes, purpose):
-    msg = LABEL.encode() + b"\x00" + nonce_bytes + b"\x00" + purpose.encode("ascii")
+def expect_proof(secret, nonce_bytes, purpose, server=SERVER_EP, client=("127.0.0.1", CLIENT_PORT)):
+    """Independent v2 oracle. server/client are (host, port) as the backend sees them (already IP literals)."""
+    msg = (LABEL.encode() + b"\x00" + nonce_bytes + b"\x00" + purpose.encode("ascii")
+           + b"\x00" + server[0].encode("ascii") + b"\x00" + str(server[1]).encode("ascii")
+           + b"\x00" + client[0].encode("ascii") + b"\x00" + str(client[1]).encode("ascii"))
     return hmac43(secret.encode("ascii"), msg)
 
 
@@ -97,7 +109,7 @@ def child():
 
     def cl(peer):
         if peer not in clients:
-            clients[peer] = TestClient(server.app, client=(peer, 50000), follow_redirects=False,
+            clients[peer] = TestClient(server.app, base_url="http://127.0.0.1:8007", client=(peer, 50000), follow_redirects=False,
                                        raise_server_exceptions=False)
         return clients[peer]
 
@@ -386,11 +398,11 @@ def main():
         na = v["na"]
         lit = na["2/127.0.0.1"]
         j = parse_body(lit) or {}
-        check("vector: nonce bytes 0..31, p=http -> literal pinned proof",
-              lit["s"] == 200 and j.get("proof") == "tYJe45yN2K2NJLqkikd-QN_mmL5qItaMWnKIttF8yEE", j)
+        check("vector: nonce bytes 0..31, p=http, 127.0.0.1:8007 <- 127.0.0.1:50000 -> literal pinned v2 proof",
+              lit["s"] == 200 and j.get("proof") == "2KZrrafu0PiA7IJe_5c-ubskcPpprqcUQqYuuZiUjJg", j)
         j = parse_body(na["3/127.0.0.1"]) or {}
-        check("vector: nonce bytes 0..31, p=ws -> literal pinned proof",
-              j.get("proof") == "cOaKgUBmzZVMiwcwCJNX79sKxMGj8wkWFsiVWUz1Fpk", j)
+        check("vector: nonce bytes 0..31, p=ws, 127.0.0.1:8007 <- 127.0.0.1:50000 -> literal pinned v2 proof",
+              j.get("proof") == "vaCLTW5Oy_Kn_112-QCDUxyzO8QLea0580fuYvaklY8", j)
         check("vector: secret does not appear in the data tree", not secret_in_tree(vdata, VEC_SECRET))
 
     # ======================================================================= oracle fuzz (separate child, own cases)
@@ -448,6 +460,13 @@ def main():
     check("tools/test_ws_routes.py still passes with the secret set", r.returncode == 0,
           r.stdout[-300:].replace(secret, "<SECRET>"))
 
+    # ======================================================================= v2 vectors, normaliser, rejects, proxy headers
+    # (tools/test_hello_v2.py holds them; running it from here keeps them inside this suite's Done-when and mutation scope)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "test_hello_v2.py")], cwd=ROOT, capture_output=True, text=True,
+                       timeout=600)
+    check("tools/test_hello_v2.py (v2 vectors, endpoint normaliser, rejects, proxy-header list) passes", r.returncode == 0,
+          "\n".join(l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL"))[:600])
+
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     sys.exit(0 if all(PASS) else 1)
 
@@ -491,7 +510,8 @@ def verify_set(s, secret, cases, exp, base, data, log):
                     wrong.append((i, cases[i][0][:60], peer, r["s"]))
             else:
                 nb, p = e
-                good = (r["s"] == 200 and j.get("proof") == expect_proof(secret, nb, p) and j.get("purpose") == p
+                good = (r["s"] == 200 and j.get("proof") == expect_proof(secret, nb, p, client=(peer, CLIENT_PORT))
+                        and j.get("purpose") == p
                         and sorted(j) == ["proof", "purpose"] and len(j["proof"]) == 43)
                 if not good:
                     wrong.append((i, cases[i][0][:60], peer, r["s"]))
@@ -520,17 +540,35 @@ def verify_set(s, secret, cases, exp, base, data, log):
         "label with space": hmac43(k, LABEL.encode() + b" " + nb0 + b" " + b"http"),
         "no purpose": hmac43(k, LABEL.encode() + b"\x00" + nb0),
         "no purpose, trailing NUL": hmac43(k, LABEL.encode() + b"\x00" + nb0 + b"\x00"),
-        "nonce text instead of bytes": hmac43(k, LABEL.encode() + b"\x00" + b64u(nb0).encode() + b"\x00http"),
+        "nonce text instead of bytes": hmac43(k, LABEL.encode() + b"\x00" + b64u(nb0).encode() + b"\x00http"
+                                              + b"\x00127.0.0.1\x008007\x00127.0.0.1\x0050000"),
         "purpose ws": expect_proof(secret, nb0, "ws"),
-        "wrong label version": hmac43(k, b"sentinel-eye/app-hello/v2\x00" + nb0 + b"\x00http"),
+        "v1 label, v1 message (no endpoints)": hmac43(k, OLD_LABEL.encode() + b"\x00" + nb0 + b"\x00http"),
+        "v1 label with the v2 endpoint fields": hmac43(
+            k, OLD_LABEL.encode() + b"\x00" + nb0 + b"\x00http\x00127.0.0.1\x008007"
+            + b"\x00127.0.0.1\x0050000"),
+        "v2 label without endpoint fields": hmac43(k, LABEL.encode() + b"\x00" + nb0 + b"\x00http"),
+        "v2 label, client port omitted": hmac43(k, LABEL.encode() + b"\x00" + nb0 + b"\x00http\x00127.0.0.1\x008007"
+                                                 + b"\x00127.0.0.1"),
+        "v2 label, endpoints swapped": expect_proof(secret, nb0, "http", server=("127.0.0.1", CLIENT_PORT),
+                                                    client=("127.0.0.1", 8007)),
+        "v2 label, separators dropped between endpoint fields": hmac43(
+            k, LABEL.encode() + b"\x00" + nb0 + b"\x00http\x00" + b"127.0.0.1" + b"8007" + b"127.0.0.1" + b"50000"),
+        "v2 label, other client port": expect_proof(secret, nb0, "http", client=("127.0.0.1", CLIENT_PORT + 1)),
+        "v2 label, other client host": expect_proof(secret, nb0, "http", client=("192.168.1.50", CLIENT_PORT)),
+        "v2 label, other server port": expect_proof(secret, nb0, "http", server=("127.0.0.1", 8008)),
+        "v2 label, other server host": expect_proof(secret, nb0, "http", server=("127.0.0.2", 8007)),
         "go2rtc api label": api_pw,
         "go2rtc rtsp label": rtsp_pw,
         "key base64-decoded": hmac43(base64.urlsafe_b64decode(secret + "=" * (-len(secret) % 4)),
-                                     LABEL.encode() + b"\x00" + nb0 + b"\x00http"),
+                                     LABEL.encode() + b"\x00" + nb0 + b"\x00http\x00127.0.0.1\x008007\x00127.0.0.1\x0050000"),
     }
     for name, val in wrongs.items():
         check("set: proof differs from the wrong construction '%s'" % name, got != val)
-    check("set: proof equals the independently computed D-18 value", got == expect_proof(secret, nb0, "http"))
+    check("set: proof equals the independently computed D-18 rev 2 value", got == expect_proof(secret, nb0, "http"))
+    other = (parse_body(na["0/192.168.1.50"]) or {}).get("proof")
+    check("set: the same nonce from another client host gives a different proof (the client endpoint is bound)",
+          other == expect_proof(secret, nb0, "http", client=("192.168.1.50", CLIENT_PORT)) and other != got)
     check("set: the hello proof is not either derived go2rtc password and the two passwords differ",
           got not in (api_pw, rtsp_pw) and api_pw != rtsp_pw)
     check("set: p=http and p=ws give different proofs for one nonce (purpose is bound)",
@@ -545,7 +583,7 @@ def verify_set(s, secret, cases, exp, base, data, log):
             r = acc["%s/%s" % (peer, ck)]
             j = parse_body(r) or {}
             check("set, accounts, %s cookie (%s): hello is 200 with the proof" % (ck, peer),
-                  r["s"] == 200 and j.get("proof") == got)
+                  r["s"] == 200 and j.get("proof") == expect_proof(secret, nb0, "http", client=(peer, CLIENT_PORT)))
     check("set, accounts: an unknown sibling path is still 401 anonymous (the gate was not loosened)",
           acc["unk/127.0.0.1/none"]["s"] == 401 and acc["unk/192.168.1.50/none"]["s"] == 401
           and acc["me/127.0.0.1/none"]["s"] == 401)
