@@ -139,12 +139,23 @@ struct PlaybackSocketRedTeamTests {
         let before = residentMiB()
         var it = PlaybackSocket(baseURL: srv.baseURL, sessionCookie: nil, configuration: .default)
             .open(channel: "ch1", start: t0, speed: "1").makeAsyncIterator()
-        _ = await it.next()   // the consumer takes one message, then sleeps
+        var times: [Double] = []
+        func take(_ e: PlaybackEvent?) { if case .frame(let f)? = e { times.append(f.time) } }
+        take(await it.next())   // the consumer takes one message, then sleeps
         try await Task.sleep(for: .seconds(8))
         let growth = residentMiB() - before
         #expect(growth < 150, "RSS grew \(Int(growth)) MiB while the consumer slept: frames are buffered without bound")
         #expect(srv.blocked, "the server never saw a send block: the client kept reading while nobody consumed")
-        _ = it   // dropping the iterator ends the stream and tears the socket down
+        // The consumer wakes: the client must resume and hand over the frames in order, none lost.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while times.count < 30, ContinuousClock.now < deadline {
+            guard let e = await it.next() else { break }
+            take(e)
+        }
+        #expect(times.count >= 30, "only \(times.count) frames after the consumer resumed: the client never resumed reading")
+        for (a, b) in zip(times, times.dropFirst()) {
+            #expect(abs((b - a) - 1.0 / 15) < 1e-6, "frames out of order or lost: \(a) then \(b)")
+        }
     }
 
     // MARK: AC-432

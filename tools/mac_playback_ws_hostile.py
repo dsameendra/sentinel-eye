@@ -4,7 +4,7 @@ only, scratch files only. Companion of tools/mac_playback_ws_stub.py (which is f
     python3 tools/mac_playback_ws_hostile.py --mode MODE [--capture-file F] [--target-port N] [--port N]
 
   flood          upgrade, `playing`, then 8000 binary frames of 100 000 bytes as fast as the socket takes them. A send
-                 that blocks for more than 0.5 s writes the line BLOCKED to <capture-file>.blocked (server-side proof
+                 that is in progress for more than 0.5 s writes the line BLOCKED to <capture-file>.blocked (server-side proof
                  that the client stopped reading). Small send buffer so blocking shows up early.
   redirect       answers every request with `302 Location: http://127.0.0.1:<target-port>/api/playback/ws?...`
   silent         accepts TCP and sends nothing, ever (handshake timeout)
@@ -122,12 +122,27 @@ def handle(conn, n, args):
         if args.mode == "flood":
             conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
             au = b"\x00\x00\x00\x01" + b"\x65" * (100_000 - 4)
-            for i in range(8000):
-                payload = bytes([1 if i == 0 else 0]) + struct.pack(">d", 1792000000.5 + i / 15) + au
-                t0 = time.time()
-                conn.sendall(frame(2, payload))
-                if time.time() - t0 > 0.5 and args.capture_file:
-                    open(args.capture_file + ".blocked", "a").write("BLOCKED\n")
+            # A watchdog marks BLOCKED while a single sendall has been in progress for more than 0.5 s. Waiting for
+            # sendall to return would never see a stall that lasts as long as the consumer sleeps.
+            state = {"since": None, "done": False}
+
+            def watchdog():
+                while not state["done"]:
+                    since = state["since"]
+                    if since is not None and time.time() - since > 0.5 and args.capture_file:
+                        open(args.capture_file + ".blocked", "a").write("BLOCKED\n")
+                        return
+                    time.sleep(0.05)
+
+            threading.Thread(target=watchdog, daemon=True).start()
+            try:
+                for i in range(8000):
+                    payload = bytes([1 if i == 0 else 0]) + struct.pack(">d", 1792000000.5 + i / 15) + au
+                    state["since"] = time.time()
+                    conn.sendall(frame(2, payload))
+                    state["since"] = None
+            finally:
+                state["done"] = True
     except OSError:
         pass
     finally:
