@@ -4,6 +4,8 @@
 Launches serve.py through launch.py in a scratch bundle (scratch SENTINEL_DATA, fake go2rtc, high port), then:
   LAN off : the only listener on P is 127.0.0.1:P, and its pid is the pid we spawned (launch.py execs, no child process)
   LAN on  : exactly two listeners on P, 127.0.0.1:P and <LAN address>:P; no *:P, 0.0.0.0:P or [::]:P
+  guardian: the same two cases started as the supervisor does (guardian.py ... -- python launch.py script serve.py ...):
+            the listener is the guardian's child, not the guardian
   both    : a second binder with SO_REUSEPORT is refused on every listener address (E1)
 MANUAL_TEST items (not here): a phone reaching LAN-IP:P, and the cross-uid bind attempt from the clean account.
 
@@ -41,10 +43,22 @@ def listeners(port):
     return res
 
 
-def run(args, expect, data, res, secret):
+def ppid_of(pid):
+    out = subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return int(out) if out.isdigit() else None
+
+
+def run(args, expect, data, res, secret, via_guardian=False):
+    """Direct launch (`launch.py script serve.py`), or under the guardian exactly as the supervisor does (U-19/U-24):
+    `launch.py script guardian.py APP_PID GRACE -- python -I -B launch.py script serve.py ...` with a stdin pipe we hold."""
     P = args[1]
-    proc = subprocess.Popen([S.PY, "-I", "-B", str(res / "launch.py"), "script", "serve.py", *args], env=S.env_for(data, secret=secret),
-                            cwd=str(data), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    serve_cmd = [S.PY, "-I", "-B", str(res / "launch.py"), "script", "serve.py", *args]
+    if via_guardian:
+        cmd = [S.PY, "-I", "-B", str(res / "launch.py"), "script", "guardian.py", str(os.getpid()), "8", "--", *serve_cmd]
+    else:
+        cmd = serve_cmd
+    proc = subprocess.Popen(cmd, env=S.env_for(data, secret=secret), cwd=str(data), stdin=subprocess.PIPE if via_guardian else None,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         import time
         t0 = time.time()
@@ -57,12 +71,18 @@ def run(args, expect, data, res, secret):
         check("%s: listeners on P are exactly %s" % (expect["label"], expect["names"]), names == sorted(expect["names"]), names)
         check("%s: no wildcard listener (*:P, 0.0.0.0:P, [::]:P)" % expect["label"],
               not any(n.startswith(("*:", "0.0.0.0:", "[::]:")) for n in names), names)
-        check("%s: every listener's pid is the pid we spawned (launch.py execs; AC-028)" % expect["label"],
-              ls and all(pid == proc.pid for pid, _ in ls), (ls, proc.pid))
+        if via_guardian:
+            check("%s: every listener's pid is the guardian's child (ppid == guardian pid) and not the guardian itself (AC-028)" % expect["label"],
+                  bool(ls) and all(pid != proc.pid and ppid_of(pid) == proc.pid for pid, _ in ls), (ls, proc.pid))
+        else:
+            check("%s: every listener's pid is the pid we spawned (launch.py execs; AC-028)" % expect["label"],
+                  bool(ls) and all(pid == proc.pid for pid, _ in ls), (ls, proc.pid))
         for addr in expect["addrs"]:
             err = S.bind_probe(addr, int(P), reuseport=True)
             check("%s: a SO_REUSEPORT binder on %s:P is refused" % (expect["label"], addr), err is not None, err)
     finally:
+        if via_guardian and proc.stdin:
+            proc.stdin.close()          # pipe EOF: the guardian tears the group down
         proc.terminate()
         try:
             proc.wait(15)
@@ -78,12 +98,21 @@ def main():
     data = scratch / "data"
     data.mkdir()
     res = S.build_bundle(scratch / "bundle")
+    shutil.copy(S.RES_SRC / "guardian.py", res / "guardian.py")
     check("serve.py exists in the bundle sources", (res / "serve.py").is_file())
     if (res / "serve.py").is_file():
         secret = B.b64u(os.urandom(32))
         P = str(S.free_port())
         run(["--port", P, "--bind", "127.0.0.1"], {"label": "LAN off", "names": ["127.0.0.1:" + P], "addrs": ["127.0.0.1"]}, data, res, secret)
+        P = str(S.free_port())
+        run(["--port", P, "--bind", "127.0.0.1"], {"label": "LAN off under the guardian", "names": ["127.0.0.1:" + P], "addrs": ["127.0.0.1"]},
+            data, res, secret, via_guardian=True)
         lan = S.lan_candidate()
+        if lan:
+            P = str(S.free_port())
+            run(["--port", P, "--bind", "127.0.0.1", "--bind", lan],
+                {"label": "LAN on under the guardian", "names": ["127.0.0.1:" + P, lan + ":" + P], "addrs": ["127.0.0.1", lan]},
+                data, res, secret, via_guardian=True)
         if lan:
             P = str(S.free_port())
             run(["--port", P, "--bind", "127.0.0.1", "--bind", lan],

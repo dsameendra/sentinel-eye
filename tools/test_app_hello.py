@@ -460,6 +460,13 @@ def main():
     check("tools/test_ws_routes.py still passes with the secret set", r.returncode == 0,
           r.stdout[-300:].replace(secret, "<SECRET>"))
 
+    # ======================================================================= v2 vectors, normaliser, rejects, proxy headers
+    # (tools/test_hello_v2.py holds them; running it from here keeps them inside this suite's Done-when and mutation scope)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "test_hello_v2.py")], cwd=ROOT, capture_output=True, text=True,
+                       timeout=600)
+    check("tools/test_hello_v2.py (v2 vectors, endpoint normaliser, rejects, proxy-header list) passes", r.returncode == 0,
+          "\n".join(l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL"))[:600])
+
     print("\n%d/%d passed" % (sum(PASS), len(PASS)))
     sys.exit(0 if all(PASS) else 1)
 
