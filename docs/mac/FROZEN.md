@@ -48,6 +48,7 @@ change logged here.
 | U-20 | `mac/u20-contracts` | `docs/mac/frozen/U-20.md` | frozen |
 | U-98 | `mac/u98-hello2` | `docs/mac/frozen/U-98.md` | frozen (failing tests; implementer next) |
 | U-08 | `mac/u08-execquote` | `docs/mac/frozen/U-08.md` | frozen (secret-set cases fail until `source_for` quotes) |
+| U-09 | `mac/u09-private-files` | `docs/mac/frozen/U-09.md` | frozen (secret-set creation cases fail until `os.open(..., 0o600)` lands) |
 
 Hash files for merged units are in `macapp` (checked 2026-12-18: U-01, U-04, U-06, U-10, U-11, U-12, U-13, U-19, U-91, U-97).
 U-02 and U-20 have no `docs/mac/frozen/` file in this worktree. Branch names and PR numbers are as given by the coordinator (2026-12-18).

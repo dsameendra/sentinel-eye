@@ -138,10 +138,31 @@ class Go2rtc:
         self._stop = False
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _write_config_private(text):
+        """Write go2rtc.yaml owner-only from the first byte (it can hold the recorder password): created with
+        os.open(..., 0o600) so no umask or later chmod is needed, and a wider or read-only pre-existing file is
+        tightened first. A chmod that fails must not stop go2rtc from starting."""
+        try:
+            CONFIG.chmod(0o600)
+        except OSError:
+            pass
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(CONFIG, flags, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        try:
+            CONFIG.chmod(0o600)
+        except OSError:
+            pass
+
     def _spawn(self):
         DATA.mkdir(exist_ok=True)
-        CONFIG.write_text(render_config(self.get_settings()))
-        CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
+        if appsecret.enabled():
+            self._write_config_private(render_config(self.get_settings()))
+        else:
+            CONFIG.write_text(render_config(self.get_settings()))
+            CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
         rotate_log(DATA / "go2rtc.log")
         with open(DATA / "go2rtc.log", "ab") as log:   # the child keeps its own copy of the fd
             self.proc = subprocess.Popen([str(BIN), "-config", str(CONFIG)], stdout=log, stderr=subprocess.STDOUT)
