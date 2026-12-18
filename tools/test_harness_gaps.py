@@ -76,7 +76,8 @@ with tempfile.TemporaryDirectory(prefix="gaps-routes-") as rd:
         {"method": "GET", "path": "/nostatus", "body": {"x": 1}},
     ]))
     secret = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
-    p, port = start_stub("--scenario", "viewer", "--secret", secret, "--routes-dir", rd)
+    # "--secret=VALUE": a random urlsafe-base64 secret can start with "-", which argparse would read as an option
+    p, port = start_stub("--scenario", "viewer", f"--secret={secret}", "--routes-dir", rd)
     try:
         code, body, _ = get(port, "/__stub/requests")
         check("the first request counts as 1", code == 200 and json.loads(body).get("count") == 1)
