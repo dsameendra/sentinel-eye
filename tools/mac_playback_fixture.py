@@ -28,6 +28,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MARKER = ".sentinel-fixture"   # marks a directory as the fixture's own (AC-433)
 MODES = ("no-accounts", "accounts", "blocked", "uncalibrated")
 
 UTC = timezone.utc
@@ -345,6 +346,14 @@ def self_test():
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
             p.kill()
+    with tempfile.TemporaryDirectory(prefix="se-fixture-guard-") as tmp:   # AC-433
+        foreign = os.path.join(tmp, "foreign")
+        os.makedirs(foreign)
+        open(os.path.join(foreign, "notes.txt"), "w").close()
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--mode", "no-accounts", "--data-dir", foreign],
+                           capture_output=True, text=True, timeout=60)
+        check("a non-empty --data-dir without the marker is refused and left untouched",
+              r.returncode != 0 and "READY" not in r.stdout and os.listdir(foreign) == ["notes.txt"], (r.returncode, os.listdir(foreign)))
     out(f"{sum(ok)}/{len(ok)} passed")
     return 0 if ok and all(ok) else 1
 
@@ -364,12 +373,20 @@ def main():
         ap.error("--mode is required")
     made = None
     if args.data_dir:
-        os.makedirs(args.data_dir, exist_ok=True)
         data = os.path.abspath(args.data_dir)
+        if os.path.realpath(data) == os.path.realpath(os.path.join(ROOT, "data")):
+            ap.error("refusing to use the repo data/ directory")
+        # AC-433: never adopt a directory that is not the fixture's own (it would be filled with settings and a
+        # database). Checked before anything is created or written.
+        if os.path.exists(data) and not os.path.isdir(data):
+            ap.error("--data-dir is not a directory")
+        if os.path.isdir(data) and os.listdir(data) and not os.path.exists(os.path.join(data, MARKER)):
+            print(f"mac_playback_fixture: refusing --data-dir: it is not empty and has no {MARKER} marker", file=sys.stderr)
+            sys.exit(2)
+        os.makedirs(data, exist_ok=True)
     else:
         data = made = tempfile.mkdtemp(prefix="se-mac-fixture-")
-    if os.path.realpath(data) == os.path.realpath(os.path.join(ROOT, "data")):
-        ap.error("refusing to use the repo data/ directory")
+    open(os.path.join(data, MARKER), "a").close()
     os.environ["SENTINEL_DATA"] = data
     out(f"DATA {data}")
     rc = 1

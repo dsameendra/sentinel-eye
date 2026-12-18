@@ -7,11 +7,11 @@ public struct PlaybackSegment: Equatable, Sendable {
     public var approx: Bool
     public var displayFrom: Double
     public var firstUTC: Double
-    public var boundS: Double
+    public var boundS: Double?
     /// Only `playing` carries it: the feed speed the recorder granted.
     public var scale: String?
 
-    public init(codec: String, timeSource: String, approx: Bool, displayFrom: Double, firstUTC: Double, boundS: Double,
+    public init(codec: String, timeSource: String, approx: Bool, displayFrom: Double, firstUTC: Double, boundS: Double?,
                 scale: String? = nil) {
         self.codec = codec
         self.timeSource = timeSource
@@ -43,8 +43,12 @@ public enum PlaybackNote: Equatable, Sendable {
             guard let seg = segment(object) else { return nil }
             return type == "playing" ? .playing(seg) : .segment({ var s = seg; s.scale = nil; return s }())
         case "feed":
-            return .feed(scale: object["scale"] as? String, hold: object["hold"] as? Bool ?? false,
-                         refused: object["refused"] as? String)
+            var hold = false
+            if let h = object["hold"] {
+                guard let b = bool(h) else { return nil }
+                hold = b
+            }
+            return .feed(scale: object["scale"] as? String, hold: hold, refused: object["refused"] as? String)
         case "queued":
             guard let busy = int(object["busy"]), let limit = int(object["limit"]) else { return nil }
             return .queued(busy: busy, limit: limit)
@@ -57,14 +61,36 @@ public enum PlaybackNote: Equatable, Sendable {
 
     private static func segment(_ o: [String: Any]) -> PlaybackSegment? {
         guard let codec = o["codec"] as? String, let source = o["time_source"] as? String,
-              let from = double(o["display_from"]), let first = double(o["first_utc"]), let bound = double(o["bound_s"])
-        else { return nil }
-        return PlaybackSegment(codec: codec, timeSource: source, approx: o["approx"] as? Bool ?? false, displayFrom: from,
-                               firstUTC: first, boundS: bound, scale: o["scale"] as? String)
+              let from = double(o["display_from"]), let first = double(o["first_utc"]) else { return nil }
+        var approx = false
+        if let a = o["approx"] {
+            guard let b = bool(a) else { return nil }
+            approx = b
+        }
+        var bound: Double?   // null or absent: the server had no bound to give
+        if let raw = o["bound_s"], !(raw is NSNull) {
+            guard let d = double(raw) else { return nil }
+            bound = d
+        }
+        return PlaybackSegment(codec: codec, timeSource: source, approx: approx, displayFrom: from, firstUTC: first,
+                               boundS: bound, scale: o["scale"] as? String)
     }
 
-    private static func double(_ v: Any?) -> Double? { (v as? NSNumber).flatMap { $0 is Bool ? nil : $0.doubleValue } }
-    private static func int(_ v: Any?) -> Int? { (v as? NSNumber).flatMap { $0 is Bool ? nil : $0.intValue } }
+    /// JSONSerialization hands numbers and booleans back as NSNumber, and `as? Bool` accepts 0 and 1, so the
+    /// boolean-ness is read from the CoreFoundation type: only the JSON literals true/false are booleans.
+    private static func isBoolean(_ v: Any) -> Bool { CFGetTypeID(v as CFTypeRef) == CFBooleanGetTypeID() }
+    private static func bool(_ v: Any?) -> Bool? {
+        guard let n = v as? NSNumber, isBoolean(n) else { return nil }
+        return n.boolValue
+    }
+    private static func double(_ v: Any?) -> Double? {
+        guard let n = v as? NSNumber, !isBoolean(n) else { return nil }
+        return n.doubleValue
+    }
+    private static func int(_ v: Any?) -> Int? {
+        guard let n = v as? NSNumber, !isBoolean(n) else { return nil }
+        return n.intValue
+    }
 }
 
 /// A JSON text message to the server (what `wcplayer.js` sends).

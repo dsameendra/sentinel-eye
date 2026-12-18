@@ -44,40 +44,144 @@ public struct PlaybackSocket: Sendable {
         self.configuration = configuration
     }
 
+    /// Pull-based: the next message is read from the socket only while fewer than `PlaybackSocket.maxUnconsumed`
+    /// events wait for the consumer. A consumer that stops reading therefore stops `receive()`, TCP backs up and
+    /// the server's auto-hold pauses the recorder feed instead of this process growing without bound (AC-431).
     public func open(channel: String, start: String, speed: String) -> AsyncStream<PlaybackEvent> {
-        AsyncStream { continuation in
-            let task = Task {
-                await run(channel: channel, start: start, speed: speed, continuation: continuation)
-                continuation.finish()
+        let pump = Pump(capacity: Self.maxUnconsumed)
+        let task = Task {
+            await run(channel: channel, start: start, speed: speed, pump: pump)
+            pump.finish()
+        }
+        // Dropping the stream (or its iterator) releases the handle, which tears the socket down.
+        let handle = Handle(pump: pump, task: task)
+        return AsyncStream(unfolding: { await handle.pump.next() }, onCancel: { handle.close() })
+    }
+
+    public static let maxUnconsumed = 8
+    static let handshakeTimeout: Duration = .seconds(10)
+    static let pingInterval: Duration = .seconds(10)
+    static let pongDeadline: Duration = .seconds(20)
+
+    private final class Handle: @unchecked Sendable {
+        let pump: Pump
+        let task: Task<Void, Never>
+        init(pump: Pump, task: Task<Void, Never>) { self.pump = pump; self.task = task }
+        func close() { pump.abort(); task.cancel() }
+        deinit { close() }
+    }
+
+    /// A bounded hand-over between the socket reader and the consumer.
+    private final class Pump: @unchecked Sendable {
+        private let lock = NSLock()
+        private let capacity: Int
+        private var buffer: [PlaybackEvent] = []
+        private var ended = false      // no more events will be pushed
+        private var aborted = false    // the consumer is gone
+        private var consumer: CheckedContinuation<PlaybackEvent?, Never>?
+        private var producer: CheckedContinuation<Void, Never>?
+
+        init(capacity: Int) { self.capacity = capacity }
+
+        func push(_ event: PlaybackEvent) {
+            let waiting: CheckedContinuation<PlaybackEvent?, Never>? = lock.withLock {
+                if aborted { return nil }
+                if let c = consumer { consumer = nil; return c }
+                buffer.append(event)
+                return nil
             }
-            continuation.onTermination = { _ in task.cancel() }
+            waiting?.resume(returning: event)
+        }
+
+        func finish() {
+            let c: CheckedContinuation<PlaybackEvent?, Never>? = lock.withLock {
+                ended = true
+                defer { consumer = nil }
+                return buffer.isEmpty ? consumer : nil
+            }
+            c?.resume(returning: nil)
+        }
+
+        func abort() {
+            let (c, p): (CheckedContinuation<PlaybackEvent?, Never>?, CheckedContinuation<Void, Never>?) = lock.withLock {
+                aborted = true
+                buffer.removeAll()
+                defer { consumer = nil; producer = nil }
+                return (consumer, producer)
+            }
+            c?.resume(returning: nil)
+            p?.resume()
+        }
+
+        /// False once the consumer is gone. Otherwise returns when there is room for one more event.
+        func waitForSpace() async -> Bool {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let now: Bool = lock.withLock {
+                    if aborted || buffer.count < capacity { return true }
+                    producer = c
+                    return false
+                }
+                if now { c.resume() }
+            }
+            return lock.withLock { !aborted }
+        }
+
+        func next() async -> PlaybackEvent? {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (c: CheckedContinuation<PlaybackEvent?, Never>) in
+                    enum Step { case value(PlaybackEvent, CheckedContinuation<Void, Never>?), end, wait }
+                    let step: Step = lock.withLock {
+                        if aborted { return .end }
+                        if !buffer.isEmpty {
+                            let e = buffer.removeFirst()
+                            let p = buffer.count < capacity ? producer : nil
+                            if p != nil { producer = nil }
+                            return .value(e, p)
+                        }
+                        if ended { return .end }
+                        consumer = c
+                        return .wait
+                    }
+                    switch step {
+                    case .value(let e, let p): p?.resume(); c.resume(returning: e)
+                    case .end: c.resume(returning: nil)
+                    case .wait: break
+                    }
+                }
+            } onCancel: {
+                let c: CheckedContinuation<PlaybackEvent?, Never>? = lock.withLock { defer { consumer = nil }; return consumer }
+                c?.resume(returning: nil)
+            }
         }
     }
 
     // MARK: - one open() = up to 1 + maxRetries attempts
 
-    private func run(channel: String, start: String, speed: String,
-                     continuation: AsyncStream<PlaybackEvent>.Continuation) async {
+    private func run(channel: String, start: String, speed: String, pump: Pump) async {
         guard let url = Self.url(base: baseURL, channel: channel, start: start, speed: speed) else {
-            continuation.yield(.finished(.failed, closeCode: nil))
+            pump.push(.finished(.failed, closeCode: nil))
             return
         }
         var attempt = 0
         while !Task.isCancelled {
             attempt += 1
-            continuation.yield(.attempt(attempt))
-            let result = await connectOnce(url: url, continuation: continuation)
+            pump.push(.attempt(attempt))
+            let result = await connectOnce(url: url, pump: pump)
             guard !Task.isCancelled else { return }
+            if result.livenessFailed {
+                pump.push(.finished(.failed, closeCode: nil))
+                return
+            }
             let disposition = CloseCodePolicy.disposition(closeCode: result.closeCode, receivedSegment: result.receivedSegment)
             if disposition == .retry {
                 if attempt > configuration.maxRetries {
-                    continuation.yield(.finished(.cannotOpen, closeCode: nil))
+                    pump.push(.finished(.cannotOpen, closeCode: nil))
                     return
                 }
                 do { try await Task.sleep(for: configuration.retryInterval) } catch { return }
                 continue
             }
-            continuation.yield(.finished(disposition, closeCode: result.closeCode))
+            pump.push(.finished(disposition, closeCode: result.closeCode))
             return
         }
     }
@@ -85,9 +189,23 @@ public struct PlaybackSocket: Sendable {
     private struct Outcome {
         var closeCode: Int?
         var receivedSegment: Bool
+        var livenessFailed = false
     }
 
-    private func connectOnce(url: URL, continuation: AsyncStream<PlaybackEvent>.Continuation) async -> Outcome {
+    /// State shared by the reader and the watchdog of one attempt.
+    private final class AttemptState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _received = false
+        private var _failed = false
+        private var _pingSince: ContinuousClock.Instant?
+        var received: Bool { get { lock.withLock { _received } } set { lock.withLock { _received = newValue } } }
+        var livenessFailed: Bool { get { lock.withLock { _failed } } set { lock.withLock { _failed = newValue } } }
+        func pinged(at t: ContinuousClock.Instant) { lock.withLock { if _pingSince == nil { _pingSince = t } } }
+        func ponged() { lock.withLock { _pingSince = nil } }
+        var pingSince: ContinuousClock.Instant? { lock.withLock { _pingSince } }
+    }
+
+    private func connectOnce(url: URL, pump: Pump) async -> Outcome {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false   // the cookie below is sent as given, nothing else is added
@@ -100,26 +218,55 @@ public struct PlaybackSocket: Sendable {
         let socket = session.webSocketTask(with: request)
         socket.maximumMessageSize = configuration.maximumMessageSize
         socket.resume()
-        var received = false
+        let state = AttemptState()
         await withTaskCancellationHandler {
-            while !Task.isCancelled {
-                let message: URLSessionWebSocketTask.Message
-                do { message = try await socket.receive() } catch { break }
-                switch message {
-                case .string(let text):
-                    guard let note = PlaybackNote.parse(text) else { continue }
-                    switch note {
-                    case .playing, .segment: received = true
-                    default: break
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    while !Task.isCancelled {
+                        // Only read while the consumer keeps up (AC-431).
+                        guard await pump.waitForSpace() else { break }
+                        let message: URLSessionWebSocketTask.Message
+                        do { message = try await socket.receive() } catch { break }
+                        switch message {
+                        case .string(let text):
+                            guard let note = PlaybackNote.parse(text) else { continue }
+                            switch note {
+                            case .playing, .segment: state.received = true
+                            default: break
+                            }
+                            pump.push(.note(note))
+                        case .data(let data):
+                            guard let frame = PlaybackFrameParser.parse(data) else { continue }
+                            state.received = true
+                            pump.push(.frame(frame))
+                        @unknown default:
+                            continue
+                        }
                     }
-                    continuation.yield(.note(note))
-                case .data(let data):
-                    guard let frame = PlaybackFrameParser.parse(data) else { continue }
-                    received = true
-                    continuation.yield(.frame(frame))
-                @unknown default:
-                    continue
                 }
+                group.addTask {
+                    // Handshake: the upgrade must complete in handshakeTimeout (a listener that accepts and never answers).
+                    guard await watcher.waitOpened(timeout: Self.handshakeTimeout) else {
+                        if !Task.isCancelled && !watcher.isOver { socket.cancel(with: .goingAway, reason: nil) }
+                        return
+                    }
+                    // Liveness: a ping every pingInterval; an unanswered one for pongDeadline fails the socket. A
+                    // held feed sends no media, so the pong, not traffic, is the proof of life.
+                    let clock = ContinuousClock()
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: Self.pingInterval) } catch { return }
+                        if let since = state.pingSince, clock.now - since >= Self.pongDeadline {
+                            state.livenessFailed = true
+                            socket.cancel(with: .goingAway, reason: nil)
+                            return
+                        }
+                        state.pinged(at: clock.now)
+                        socket.sendPing { error in if error == nil { state.ponged() } }
+                    }
+                }
+                await group.next()
+                group.cancelAll()
+                await group.waitForAll()
             }
         } onCancel: {
             socket.cancel(with: .goingAway, reason: nil)
@@ -129,28 +276,42 @@ public struct PlaybackSocket: Sendable {
         await watcher.finished(timeout: .seconds(5))
         var code = watcher.closeCode
         if code == nil, socket.closeCode != .invalid { code = socket.closeCode.rawValue }
-        return Outcome(closeCode: code, receivedSegment: received)
+        return Outcome(closeCode: code, receivedSegment: state.received, livenessFailed: state.livenessFailed)
     }
 
     // MARK: - close code
 
-    /// Records the close code of one socket and signals when the socket is over (closed, or failed to open).
+    /// Records the close code of one socket and signals when it opened and when it is over (closed, or failed to
+    /// open). Refuses every redirect: the cookie must never travel to another origin (AC-432).
     private final class CloseWatcher: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
         private let lock = NSLock()
         private var code: Int?
+        private var opened = false
         private var done = false
-        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var openWaiters: [CheckedContinuation<Bool, Never>] = []
+        private var doneWaiters: [CheckedContinuation<Void, Never>] = []
 
         var closeCode: Int? { lock.withLock { code } }
+        var isOver: Bool { lock.withLock { done } }
 
         private func finish(code newCode: Int?) {
-            let ws: [CheckedContinuation<Void, Never>] = lock.withLock {
+            let (o, d): ([CheckedContinuation<Bool, Never>], [CheckedContinuation<Void, Never>]) = lock.withLock {
                 if let newCode { code = newCode }
                 done = true
-                defer { waiters = [] }
-                return waiters
+                defer { openWaiters = []; doneWaiters = [] }
+                return (openWaiters, doneWaiters)
             }
-            ws.forEach { $0.resume() }
+            o.forEach { $0.resume(returning: false) }
+            d.forEach { $0.resume() }
+        }
+
+        func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+            let o: [CheckedContinuation<Bool, Never>] = lock.withLock {
+                opened = true
+                defer { openWaiters = [] }
+                return openWaiters
+            }
+            o.forEach { $0.resume(returning: true) }
         }
 
         func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
@@ -162,6 +323,37 @@ public struct PlaybackSocket: Sendable {
             finish(code: nil)
         }
 
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)   // not followed: the 3xx answer ends the attempt
+        }
+
+        /// True once the upgrade completed; false when it did not within `timeout` or the socket ended first.
+        func waitOpened(timeout: Duration) async -> Bool {
+            await withTaskGroup(of: Bool.self) { group in
+                group.addTask { [self] in
+                    await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                        let state: Bool? = lock.withLock {
+                            if opened { return true }
+                            if done { return false }
+                            openWaiters.append(c)
+                            return nil
+                        }
+                        if let state { c.resume(returning: state) }
+                    }
+                }
+                group.addTask { [self] in
+                    try? await Task.sleep(for: timeout)
+                    let o: [CheckedContinuation<Bool, Never>] = lock.withLock { defer { openWaiters = [] }; return openWaiters }
+                    o.forEach { $0.resume(returning: false) }
+                    return false
+                }
+                let first = await group.next() ?? false
+                group.cancelAll()
+                return first
+            }
+        }
+
         /// Returns once the socket is over or `timeout` passed, whichever is first.
         func finished(timeout: Duration) async {
             await withTaskGroup(of: Void.self) { group in
@@ -169,7 +361,7 @@ public struct PlaybackSocket: Sendable {
                     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                         let already: Bool = lock.withLock {
                             if done { return true }
-                            waiters.append(c)
+                            doneWaiters.append(c)
                             return false
                         }
                         if already { c.resume() }
@@ -177,7 +369,8 @@ public struct PlaybackSocket: Sendable {
                 }
                 group.addTask { [self] in
                     try? await Task.sleep(for: timeout)
-                    finish(code: nil)   // timed out: release the waiter above so the group can end
+                    let d: [CheckedContinuation<Void, Never>] = lock.withLock { defer { doneWaiters = [] }; return doneWaiters }
+                    d.forEach { $0.resume() }
                 }
                 await group.next()
                 group.cancelAll()
