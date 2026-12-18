@@ -1,0 +1,333 @@
+{
+  "auth_config_defaults": {
+    "bypass_cidrs": [],
+    "bypass_role": "viewer",
+    "remember_days": 30,
+    "require_2fa_admin": false,
+    "session_hours": 12,
+    "trusted_proxies": []
+  },
+  "redacted_for_non_admin": [
+    "connection"
+  ],
+  "schema": {
+    "$defs": {
+      "Channel": {
+        "properties": {
+          "aspect": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "16:9",
+              "4:3",
+              "native"
+            ],
+            "title": "Aspect",
+            "type": "string"
+          },
+          "channel": {
+            "default": 1,
+            "maximum": 999,
+            "minimum": 1,
+            "title": "Channel",
+            "type": "integer"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "main_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "const": "auto",
+                "type": "string"
+              }
+            ],
+            "default": "auto",
+            "title": "Main Fps"
+          },
+          "main_path": {
+            "default": "",
+            "title": "Main Path",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "playback_path": {
+            "default": "",
+            "title": "Playback Path",
+            "type": "string"
+          },
+          "sub_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "const": "auto",
+                "type": "string"
+              }
+            ],
+            "default": "auto",
+            "title": "Sub Fps"
+          },
+          "sub_path": {
+            "default": "",
+            "title": "Sub Path",
+            "type": "string"
+          }
+        },
+        "title": "Channel",
+        "type": "object"
+      },
+      "Connection": {
+        "properties": {
+          "channel_zero": {
+            "default": false,
+            "title": "Channel Zero",
+            "type": "boolean"
+          },
+          "channel_zero_path": {
+            "default": "",
+            "title": "Channel Zero Path",
+            "type": "string"
+          },
+          "encrypted": {
+            "default": false,
+            "title": "Encrypted",
+            "type": "boolean"
+          },
+          "host": {
+            "default": "",
+            "title": "Host",
+            "type": "string"
+          },
+          "http_port": {
+            "default": 80,
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Http Port",
+            "type": "integer"
+          },
+          "key": {
+            "default": "",
+            "title": "Key",
+            "type": "string"
+          },
+          "password": {
+            "default": "",
+            "title": "Password",
+            "type": "string"
+          },
+          "rtsp_port": {
+            "default": 554,
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Rtsp Port",
+            "type": "integer"
+          },
+          "username": {
+            "default": "admin",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "title": "Connection",
+        "type": "object"
+      },
+      "Display": {
+        "properties": {
+          "controls_autohide_sec": {
+            "default": 2.6,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Controls Autohide Sec",
+            "type": "number"
+          },
+          "enhance_default_fidelity": {
+            "default": 0.5,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Enhance Default Fidelity",
+            "type": "number"
+          },
+          "enhance_default_mode": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "face",
+              "plate",
+              "general"
+            ],
+            "title": "Enhance Default Mode",
+            "type": "string"
+          },
+          "enhance_default_preset": {
+            "default": "off",
+            "enum": [
+              "off",
+              "night",
+              "haze",
+              "sharpen",
+              "wdr",
+              "retinex",
+              "rainsnow"
+            ],
+            "title": "Enhance Default Preset",
+            "type": "string"
+          },
+          "enhance_face_model": {
+            "default": "gfpgan-1.4",
+            "title": "Enhance Face Model",
+            "type": "string"
+          },
+          "enhance_plate_model": {
+            "default": "cct-s-v2-global-model",
+            "title": "Enhance Plate Model",
+            "type": "string"
+          },
+          "enhance_upscaler": {
+            "default": "realesrgan",
+            "title": "Enhance Upscaler",
+            "type": "string"
+          },
+          "fit": {
+            "default": "contain",
+            "enum": [
+              "contain",
+              "cover"
+            ],
+            "title": "Fit",
+            "type": "string"
+          },
+          "layout": {
+            "default": "3x3",
+            "enum": [
+              "1x1",
+              "2x2",
+              "3x2",
+              "3x3",
+              "4x3",
+              "4x4",
+              "1+5",
+              "1+7",
+              "2+8"
+            ],
+            "title": "Layout",
+            "type": "string"
+          },
+          "main_codec": {
+            "default": "h264",
+            "enum": [
+              "passthrough",
+              "h264"
+            ],
+            "title": "Main Codec",
+            "type": "string"
+          },
+          "order": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Order",
+            "type": "array"
+          },
+          "quality": {
+            "default": "auto",
+            "enum": [
+              "sub",
+              "main",
+              "auto"
+            ],
+            "title": "Quality",
+            "type": "string"
+          },
+          "rotate_seconds": {
+            "default": 0,
+            "maximum": 600,
+            "minimum": 0,
+            "title": "Rotate Seconds",
+            "type": "integer"
+          },
+          "snapshot_quality": {
+            "default": 0.92,
+            "maximum": 1.0,
+            "minimum": 0.5,
+            "title": "Snapshot Quality",
+            "type": "number"
+          },
+          "theme": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "dark",
+              "light"
+            ],
+            "title": "Theme",
+            "type": "string"
+          }
+        },
+        "title": "Display",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "channels": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/Channel"
+        },
+        "title": "Channels",
+        "type": "array"
+      },
+      "connection": {
+        "$ref": "#/$defs/Connection",
+        "default": {
+          "channel_zero": false,
+          "channel_zero_path": "",
+          "encrypted": false,
+          "host": "",
+          "http_port": 80,
+          "key": "",
+          "password": "",
+          "rtsp_port": 554,
+          "username": "admin"
+        }
+      },
+      "display": {
+        "$ref": "#/$defs/Display",
+        "default": {
+          "controls_autohide_sec": 2.6,
+          "enhance_default_fidelity": 0.5,
+          "enhance_default_mode": "auto",
+          "enhance_default_preset": "off",
+          "enhance_face_model": "gfpgan-1.4",
+          "enhance_plate_model": "cct-s-v2-global-model",
+          "enhance_upscaler": "realesrgan",
+          "fit": "contain",
+          "layout": "3x3",
+          "main_codec": "h264",
+          "order": [],
+          "quality": "auto",
+          "rotate_seconds": 0,
+          "snapshot_quality": 0.92,
+          "theme": "auto"
+        }
+      }
+    },
+    "title": "Settings",
+    "type": "object"
+  }
+}

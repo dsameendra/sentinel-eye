@@ -3,4 +3,6 @@
 # mac/project.yml, mac/SentinelCore/Package.swift, tools/fetch_go2rtc.sh, and so on. This is what stops the
 # hashFiles-guarded steps from silently skipping after the files were deleted or renamed.
 mac/build/pins.env
+mac/SentinelEye/Resources/guardian.py
+mac/SentinelEye/Resources/launch.py
 tools/fetch_go2rtc.sh

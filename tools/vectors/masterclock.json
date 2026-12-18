@@ -1,0 +1,229 @@
+{
+  "suite": "masterclock",
+  "cases": [
+    {
+      "name": "a new clock is paused at its seek time",
+      "ok": true
+    },
+    {
+      "name": "paused: time stands still",
+      "ok": true
+    },
+    {
+      "name": "playing at 1x: T advances with wall time",
+      "ok": true
+    },
+    {
+      "name": "a speed change rebases: no jump, then 4x",
+      "ok": true
+    },
+    {
+      "name": "waiting (strict sync): T holds",
+      "ok": true
+    },
+    {
+      "name": "released: carries on from where it held, not from where it would have been",
+      "ok": true
+    },
+    {
+      "name": "pause freezes T",
+      "ok": true
+    },
+    {
+      "name": "seek while paused moves T, stays paused",
+      "ok": true
+    },
+    {
+      "name": "1/8x",
+      "ok": true
+    },
+    {
+      "name": "pause/play/setSpeed never move T by themselves",
+      "ok": true
+    },
+    {
+      "name": "setWaiting is idempotent",
+      "ok": true
+    },
+    {
+      "name": "frameAt: exact frame time",
+      "ok": true
+    },
+    {
+      "name": "frameAt: between frames -> the earlier",
+      "ok": true
+    },
+    {
+      "name": "frameAt: 1 ms early still counts as the frame (label rounding)",
+      "ok": true
+    },
+    {
+      "name": "frameAt: before the first -> -1",
+      "ok": true
+    },
+    {
+      "name": "frameAt: after the last -> the last",
+      "ok": true
+    },
+    {
+      "name": "frameAt: empty",
+      "ok": true
+    },
+    {
+      "name": "shownIndex: a first frame a moment after T (calibration scatter) is shown",
+      "ok": true
+    },
+    {
+      "name": "shownIndex: but not one further off than GAP_S",
+      "ok": true
+    },
+    {
+      "name": "stepTime: next frame",
+      "ok": true
+    },
+    {
+      "name": "stepTime: previous frame",
+      "ok": true
+    },
+    {
+      "name": "stepTime: from between frames steps from the one shown",
+      "ok": true
+    },
+    {
+      "name": "stepTime: none past either end",
+      "ok": true
+    },
+    {
+      "name": "two panes on one T stay within one frame interval of T and of each other",
+      "ok": true
+    },
+    {
+      "name": "state ok",
+      "ok": true
+    },
+    {
+      "name": "state off (error)",
+      "ok": true
+    },
+    {
+      "name": "state connecting (nothing yet)",
+      "ok": true
+    },
+    {
+      "name": "state starved: its feed hasn't reached T",
+      "ok": true
+    },
+    {
+      "name": "state decoding: the frame for T arrived, not decoded yet",
+      "ok": true
+    },
+    {
+      "name": "state gap: its first frame is well after T",
+      "ok": true
+    },
+    {
+      "name": "state gap: mid-stream recording hole",
+      "ok": true
+    },
+    {
+      "name": "state: a feed that ended past T is not starved",
+      "ok": true
+    },
+    {
+      "name": "state: an ended feed far behind T is a gap, not a wait",
+      "ok": true
+    },
+    {
+      "name": "aheadWall: media ahead / speed",
+      "ok": true
+    },
+    {
+      "name": "aheadWall: ended -> infinite, nothing -> 0",
+      "ok": true
+    },
+    {
+      "name": "wait while any pane connects, starves or decodes",
+      "ok": true
+    },
+    {
+      "name": "no wait for panes that are off or in a gap",
+      "ok": true
+    },
+    {
+      "name": "hysteresis: once waiting, restart only with resumeAhead buffered everywhere",
+      "ok": true
+    },
+    {
+      "name": "gapJump: every pane in a gap -> the earliest next footage",
+      "ok": true
+    },
+    {
+      "name": "gapJump: not while any pane has a picture",
+      "ok": true
+    },
+    {
+      "name": "niceAtLeast / niceAtMost",
+      "ok": true
+    },
+    {
+      "name": "short of footage: fastest the budget allows",
+      "ok": true
+    },
+    {
+      "name": "comfortably ahead: steady 2x the playing speed",
+      "ok": true
+    },
+    {
+      "name": "far enough ahead: hold the feed",
+      "ok": true
+    },
+    {
+      "name": "hysteresis: a held feed stays held until it falls below resumeBelow",
+      "ok": true
+    },
+    {
+      "name": "...then resumes",
+      "ok": true
+    },
+    {
+      "name": "between boost and steady: keeps the current speed (no flapping)",
+      "ok": true
+    },
+    {
+      "name": "4 cameras at 4x: the feed is 4x (never above the budget, never below the playing speed)",
+      "ok": true
+    },
+    {
+      "name": "slow playback: steady feed is still at least 1x",
+      "ok": true
+    },
+    {
+      "name": "a feed above the budget is brought under it",
+      "ok": true
+    },
+    {
+      "name": "too much data held: hold whatever the time",
+      "ok": true
+    },
+    {
+      "name": "a viewer (1x only) is never asked to go faster",
+      "ok": true
+    },
+    {
+      "name": "decodeAhead: at least 6 (the AI enhancer takes 5 either side)",
+      "ok": true
+    },
+    {
+      "name": "decodeAhead: grows with speed, capped at 48",
+      "ok": true
+    },
+    {
+      "name": "trimDecoded: keeps 5 behind and 6 ahead of the frame for T",
+      "ok": true
+    },
+    {
+      "name": "skew: worst lag behind T and spread across panes",
+      "ok": true
+    }
+  ]
+}
