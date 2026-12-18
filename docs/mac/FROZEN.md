@@ -43,6 +43,7 @@ change logged here.
 | U-19 | `mac/u19-guardian` (PR #25) | `docs/mac/frozen/U-19.md` | frozen, **merged** |
 | U-91 | `mac/u91-hello` (PR #28) | `docs/mac/frozen/U-91.md` | frozen, **merged**; v1 tests change under U-98 (will be logged) |
 | U-97 | `mac/u97-pin` (PR #26) | `docs/mac/frozen/U-97.md` | frozen, **merged** |
+| U-99 | `mac/u99-ci-venv` | `docs/mac/frozen/U-99.md` | frozen (test fails until the CI step is added) |
 | U-02 | `mac/u02-harness` (PR #23, open) | no hash file in `macapp` yet | final mutation; its stub-hello test changes under U-98 (will be logged) |
 | U-20 | `mac/u20-contracts` | `docs/mac/frozen/U-20.md` | frozen |
 
