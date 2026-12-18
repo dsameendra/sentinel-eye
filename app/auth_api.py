@@ -135,6 +135,10 @@ ROUTE_ROLES = [(m, re.compile(rx), role) for m, rx, role in [
 PUBLIC = re.compile(r"/(login|pair|login\.html|pair\.html|manifest\.json|sw\.js|favicon\.ico|css/app\.css"
                     r"|js/(login|pair|ui|api|qr|tvnav|pwa)\.js|vendor/qrcode\.js|icons/[^/]+"
                     r"|api/status|api/auth/(me|login|login/totp|logout|pair/start|pair/poll))")
+if appsecret.enabled():
+    # Why: the macOS app must reach the D-18 hello before it holds any credential (docs/mac/SPEC.md SEC-a2). The
+    # alternative exists only when the secret is set; unset, the path stays an unknown /api/ path (admin).
+    PUBLIC = re.compile(PUBLIC.pattern[:-1] + r"|api/app/hello)")
 LIMITED_OK = re.compile(r"/api/auth/(me|logout|password|totp/.*)")   # admin who must enrol 2FA first
 
 
