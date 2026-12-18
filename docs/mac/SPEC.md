@@ -207,12 +207,12 @@ Never set: `SENTINEL_ADMIN_USER`, `SENTINEL_ADMIN_PASSWORD`, `SENTINEL_HWACCEL`,
 
 Rules for all of them: each is its **own unit, test first** (the failing test is committed and shown failing before the fix);
 **every hook is opt-in, and every fix the Mac app needs is gated on `appsecret.enabled()`** (rev 2, R5): with `SENTINEL_APP_SECRET`
-unset the behaviour is byte-for-byte what it is today under `run.sh` and Docker (acceptance for every unit:
+unset the behaviour is byte-for-byte what it is today under `run.sh` and Docker, **except the logged everyone-fixes U-100, U-102 and U-86 (H-13, H-14), which change `run.sh`/Docker output and are approved under the user's "do all fixes"** (acceptance for every unit:
 `tools/test_auth_core.py`, `tools/test_auth_http.py`, `tools/test_ws_routes.py` and the suite for the module touched pass **unchanged**,
-and `git diff` of every existing test file is **empty**: each unit adds its own new test file, PLAN rule 2). The secret is popped from
+and `git diff` of every existing test file is **empty**: each unit adds its own new test file, PLAN rule 2; the only exceptions are the goldens U-100 changes by one line, each logged in `docs/mac/FROZEN.md`). The secret is popped from
 `os.environ` at import (SEC-a), so a gated hook asks `appsecret.enabled()`, never `os.environ`; `server.py` must import `appsecret`
-**before** `FastAPI(...)` is built. Because no change reaches `run.sh`/Docker users, **the Mac units need no approval**; the same
-fixes for everyone are separate optional units (PLAN U-87, U-88, U-89, U-90).
+**before** `FastAPI(...)` is built. Because the Mac units' own changes do not reach `run.sh`/Docker users, **the Mac units need no approval**; the same
+fixes for everyone are separate units (PLAN U-85..U-90, **U-100** `ice_servers: []`, **U-102** signalling filter, and the re-scoped **U-86**), approved by the user on 2026-12-17 and under "do all fixes".
 There is **no new WebSocket route** (`KNOWN_WS_ROUTES` unchanged) and exactly **one new `/api/` route**, `GET /api/app/hello` (H-11),
 which exists only when the secret is set; it has a deliberate, conditional `PUBLIC` entry in `app/auth_api.py` (the pattern at
 `auth_api.py:90` is a static regular expression: the alternative is appended only when `appsecret.enabled()`, otherwise the path
