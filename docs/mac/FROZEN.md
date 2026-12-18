@@ -33,14 +33,21 @@ change logged here.
 
 | Unit | Branch | Hash file | State |
 |---|---|---|---|
-| U-01 | `mac/U-01` (PR #16) | `docs/mac/frozen/U-01.md` on that branch | frozen |
-| U-04 | `mac/U-04` (PR #18) | `docs/mac/frozen/U-04.md` on that branch | frozen |
-| U-11 | `mac/U-11` (PR #17) | `docs/mac/frozen/U-11.md` on that branch | frozen |
-| U-97 | `mac/u97-pin` | `docs/mac/frozen/U-97.md` | frozen |
+| U-01 | `mac/u01-ci` (PR #16) | `docs/mac/frozen/U-01.md` | frozen, **merged** to `macapp` |
+| U-04 | `mac/u04-binpath` (PR #18) | `docs/mac/frozen/U-04.md` | frozen, **merged** |
+| U-06 | `mac/u06-version` (PR #21) | `docs/mac/frozen/U-06.md` | frozen, **merged** |
+| U-10 | `mac/u10-docs` (PR #22) | `docs/mac/frozen/U-10.md` | frozen, **merged** (one logged change, 2026-12-18) |
+| U-11 | `mac/u11-appsecret` (PR #17) | `docs/mac/frozen/U-11.md` | frozen, **merged** |
+| U-12 | `mac/u12-gate` (PR #24) | `docs/mac/frozen/U-12.md` | frozen, **merged** |
+| U-13 | `mac/u13-wsgate` (PR #27) | `docs/mac/frozen/U-13.md` | frozen, **merged** |
+| U-19 | `mac/u19-guardian` (PR #25) | `docs/mac/frozen/U-19.md` | frozen, **merged** |
+| U-91 | `mac/u91-hello` (PR #28) | `docs/mac/frozen/U-91.md` | frozen, **merged**; v1 tests change under U-98 (will be logged) |
+| U-97 | `mac/u97-pin` (PR #26) | `docs/mac/frozen/U-97.md` | frozen, **merged** |
+| U-02 | `mac/u02-harness` (PR #23, open) | no hash file in `macapp` yet | final mutation; its stub-hello test changes under U-98 (will be logged) |
 | U-20 | `mac/u20-contracts` | `docs/mac/frozen/U-20.md` | frozen |
 
-The hash files live on the unit branches and arrive in `macapp` with each unit's merge. Branch names are as reported by the
-orchestrator; the spec-writer did not verify them (no shell).
+Hash files for merged units are in `macapp` (checked 2026-12-18: U-01, U-04, U-06, U-10, U-11, U-12, U-13, U-19, U-91, U-97).
+U-02 and U-20 have no `docs/mac/frozen/` file in this worktree. Branch names and PR numbers are as given by the coordinator (2026-12-18).
 
 ## Frozen-test change log
 
