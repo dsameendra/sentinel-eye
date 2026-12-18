@@ -236,7 +236,9 @@ def hello(port, p, headers=None):
         c.close()
 
 
-s = Stub("--scenario", "admin", "--secret", secret)
+# "--secret=<value>", not two arguments: a urlsafe-base64 secret starts with "-" about 1 time in 64, and argparse then reads
+# the value as an option, so the stub exited with status 2 before listening (CI flake: "Connection refused").
+s = Stub("--scenario", "admin", f"--secret={secret}")
 try:
     seen = {}
     for p in ("http", "ws"):
