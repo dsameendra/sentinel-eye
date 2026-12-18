@@ -1,0 +1,67 @@
+{
+ "_note": "measured by tools/mac_it_go2rtc_listeners.py on go2rtc 1.9.14 darwin/arm64; fields: process, protocol, address, port role. lan_on is the rig (BIND=0.0.0.0, uvicorn still loopback); the app's LAN uvicorn sockets are in SPEC AC-110.",
+ "lan_off": [
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "api"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "rtsp"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "webrtc"
+  ],
+  [
+   "go2rtc",
+   "udp",
+   "127.0.0.1",
+   "webrtc"
+  ],
+  [
+   "uvicorn",
+   "tcp",
+   "127.0.0.1",
+   "app"
+  ]
+ ],
+ "lan_on": [
+  [
+   "go2rtc",
+   "tcp",
+   "*",
+   "webrtc"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "api"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "rtsp"
+  ],
+  [
+   "go2rtc",
+   "udp",
+   "*",
+   "webrtc"
+  ],
+  [
+   "uvicorn",
+   "tcp",
+   "127.0.0.1",
+   "app"
+  ]
+ ]
+}

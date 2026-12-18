@@ -1,5 +1,5 @@
 """Runs go2rtc as a child process and keeps its stream list in sync with our settings."""
-import json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
+import ipaddress, json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import binpath
@@ -10,7 +10,24 @@ API_PORT = int(os.environ.get("SENTINEL_API_PORT", 1984))
 RTSP_PORT = int(os.environ.get("SENTINEL_RTSP_PORT", 8554))
 WEBRTC_PORT = int(os.environ.get("SENTINEL_WEBRTC_PORT", 8555))
 API = f"http://127.0.0.1:{API_PORT}"
-BIN = ROOT / "bin" / "go2rtc"
+BIN = Path(binpath.GO2RTC) if binpath.GO2RTC else ROOT / "bin" / "go2rtc"   # the macOS app bundles its own
+
+
+def _webrtc_host() -> str:
+    """SENTINEL_WEBRTC_BIND: an IPv4 literal for go2rtc's WebRTC listener. Unset keeps go2rtc's wildcard (`:port`).
+    The macOS app binds 127.0.0.1 unless LAN access is on. The value is not echoed."""
+    val = os.environ.get("SENTINEL_WEBRTC_BIND")
+    if not val:
+        return ""
+    try:
+        if not all(c in "0123456789." for c in val):
+            raise ValueError
+        return str(ipaddress.IPv4Address(val))
+    except ValueError:
+        sys.exit("SENTINEL_WEBRTC_BIND must be an IPv4 address literal")
+
+
+WEBRTC_HOST = _webrtc_host()
 CONFIG = DATA / "go2rtc.yaml"   # generated on every start
 RELAY = ROOT / "app" / "hikrelay.py"
 
@@ -55,7 +72,7 @@ BASE_CONFIG = f"""api:
 rtsp:
   listen: "127.0.0.1:{RTSP_PORT}"
 webrtc:
-  listen: ":{WEBRTC_PORT}"
+  listen: "{WEBRTC_HOST}:{WEBRTC_PORT}"
 log:
   level: info
 """
