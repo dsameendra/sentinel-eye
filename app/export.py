@@ -51,6 +51,7 @@ from pathlib import Path
 
 import av
 
+import appsecret
 import binpath
 import coverage
 import db
@@ -108,8 +109,20 @@ def _signing_key():
     from Crypto.PublicKey import ECC
     DATA.mkdir(exist_ok=True)
     if KEY_FILE.exists():
+        if appsecret.enabled():
+            try:   # repair a key left wider than owner-only; the bytes are never touched
+                if KEY_FILE.stat().st_mode & 0o077:
+                    KEY_FILE.chmod(0o600)
+            except OSError:
+                pass
         return ECC.import_key(KEY_FILE.read_text())
     key = ECC.generate(curve="Ed25519")
+    if appsecret.enabled():
+        # Created 0600 by os.open so the private key is never briefly group/world-readable under a loose umask.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(KEY_FILE, flags, 0o600), "w") as f:
+            f.write(key.export_key(format="PEM"))
+        return key
     KEY_FILE.write_text(key.export_key(format="PEM"))
     try:
         KEY_FILE.chmod(0o600)
