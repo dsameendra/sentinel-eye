@@ -58,3 +58,6 @@ mac/spikes/bundling/build/
 
 # Local git worktrees created by agent sessions.
 .claude/worktrees/
+
+# SwiftPM build output of the SentinelCore package
+mac/SentinelCore/.build/
