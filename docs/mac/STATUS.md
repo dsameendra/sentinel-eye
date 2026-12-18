@@ -45,9 +45,12 @@ Dependencies the Mac app needs (xcodegen, mutmut, muter, dmgbuild, PyAV build to
 | U-06 `SENTINEL_VERSION` | #21 | **MERGED to `macapp`** (as reported by the orchestrator) |
 | U-97 pin CI actions to SHAs | #26 | **MERGED to `macapp`** (2026-12-18, as reported by the orchestrator; logged frozen-test change to U-01's equality test) |
 | U-13 WebSocket app-secret gate | #27 | **MERGED to `macapp`** (2026-12-18, as reported by the orchestrator; `tools/test_app_gate_ws.py` exists) |
-| U-91 hello endpoint | n/a | **ON HOLD pending D-18 rev 2** (red-team U-91 found the relay gap; see "Open findings" 16). Its frozen tests and vector are v1 and change under U-98 |
-| U-02 harness + stub backend, U-19 guardian | n/a | **Finishing gates**; U-02's stub hello and its frozen test change under U-98 (logged) |
-| U-98 D-18 rev 2 channel binding | n/a | **Specified 2026-12-18** (PLAN U-98, SPEC SEC-a2, AC-025..AC-029); experiments E1..E4 **done** (results in SPEC SEC-a2: backend now always started programmatically via a new `serve.py`); waits on U-91, U-02, U-19 |
+| U-91 hello endpoint (v1) | #28 | **MERGED to `macapp`** (2026-12-18). Its frozen tests and vector are v1 and change under U-98 (logged then) |
+| U-19 guardian + `launch.py` | #25 | **MERGED to `macapp`** (2026-12-18). Red-team items routed on: containment contract, guardian-death watch (AC-131), from-scratch environment (AC-132) to U-24/U-25; hardened runtime (AC-133) to U-72 |
+| U-02 harness + stub backend | n/a | **In progress: final mutation run.** Its stub hello and frozen test change under U-98 (logged) |
+| U-20 `.mjs` CI wiring | n/a | **In progress: implementing** |
+| Docs PRs | #15, #19, #20, #29 | Merged (#29: revise D-18, channel-bound hello, explicit LAN sockets, programmatic uvicorn) |
+| U-98 D-18 rev 2 channel binding | n/a | **Specified 2026-12-18** (PLAN U-98, SPEC SEC-a2, AC-025..AC-029); experiments E1..E4 **done**; **next, after U-02** (U-91 and U-19 are merged) |
 
 Gate evidence per merged unit (as reported by the orchestrator; not re-run by the spec-writer):
 
@@ -122,7 +125,8 @@ Everything else from the Phase 2 checkpoint is decided (answers above): D-05, D-
 
 ## Next steps
 
-1. Merged: U-01, U-04, U-06, U-10, U-11, U-12, U-13 (PR #27) and U-97 (PR #26). Finish U-02 and U-19 (gates), then U-03 (serial). **U-91 is on hold**: experiments E1..E4 are done, so U-98 (D-18 rev 2), then U-91's remainder. Deferred follow-ups and their owners are in PLAN section 1.14.
+1. Merged (as of 2026-12-18): U-01 #16, U-04 #18, U-06 #21, U-10 #22, U-11 #17, U-12 #24, U-13 #27, U-19 #25, U-91 #28, U-97 #26, plus docs PRs #15, #19, #20, #29. In progress: U-02 (final mutation), U-20 (implementing). **Next:** U-98 (after U-02), then U-03, U-05, U-14, then the Swift foundations U-21 onward. Deferred follow-ups and their owners are in PLAN section 1.14.
+   - **Risks and notes (2026-12-18):** iCloud conflict duplicates inside `.git` keep recurring (move the repo out of `~/Documents` is still the pending question); the git-ops role was fixed; environment notes above still apply. U-19 red-team items: (a) process-group containment is the guardian's contract and a descendant that calls `setsid`/`setpgid` is out of reach, so the U-25 orphan sweep is the backstop and AC-907 counts after it (SPEC 1.1); (b) U-24 must watch the guardian's own exit and `killpg` itself (AC-131, scenario 5 of `test_lifecycle.sh`); (c) U-24 builds the guardian environment from scratch (AC-132) and U-72 signs the bundled python with the hardened runtime (AC-133); (d) `launch.py` module mode is allow-listed (done in U-19, AC-128 (g)).
    - Deferred notes: (a) the experiment results (E1 bind, E2 keep-alive/upgrade/scope, E3 proxy headers, E4 programmatic sockets) replaced the placeholders in SPEC SEC-a2, AC-025..AC-029, PLAN U-98 and DECISIONS D-18 rev 2; the raw evidence goes to `docs/mac/spikes/SPIKE-6-d18.md` (being produced); (b) **MANUAL_TEST items (MR) to add in U-76:** cross-uid bind attempt on `127.0.0.1:P` from the clean account (E1, untested) and a phone reaching `LAN-IP:P` (E4 data path, untested); (b2) **design change from E4:** the backend is always started by a new `Resources/serve.py` (U-98), so U-19, U-24 and U-66 follow it; (b3) E2 stays a regression guard: if a future uvicorn breaks the upgrade as second request, STOP and use the Unix-domain-socket fallback in D-18 rev 2; (c) PLAN section 3 "Rev 3 check" depths for U-93 and later were computed before U-98 and are one deeper on the main chain; (d) `README.md` and `docs/SPEC.md` mention of hello v2 is U-98's AC-911 note.
 2. Land units in PLAN order: backend hook chains (go2rtc: U-04, U-05, U-08, U-09, U-15, U-16, U-17, U-18; auth: U-11, U-12, U-13, U-91, U-98) in parallel with the Swift foundations (U-21, U-23, U-28). Start U-14 (go2rtc auth discovery) as soon as U-02 lands: it is the main schedule risk.
 3. Start U-94 (AirPlay spike) once U-21 exists; U-93 (Sparkle) after U-21, U-72, U-30, U-69; U-95 after U-94, U-93, U-63, U-34, U-41.
