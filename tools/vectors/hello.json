@@ -1,0 +1,49 @@
+{
+  "description": "Shared by tools/test_app_hello.py (Python oracle) and the Swift HelloProof tests. proof = base64url (no padding, first 43 chars) of HMAC-SHA256(key = ASCII bytes of the secret string, NOT base64-decoded; msg = label 0x00 nonceBytes 0x00 purposeASCII). nonce is base64url without padding of exactly 32 bytes. Secrets are published test values, not real ones.",
+  "algorithm": "HMAC-SHA256",
+  "key_encoding": "ascii bytes of the secret string",
+  "label": "sentinel-eye/app-hello/v1",
+  "output_encoding": "base64url, no padding, first 43 characters",
+  "nonce_length_bytes": 32,
+  "purposes": [
+    "http",
+    "ws"
+  ],
+  "vectors": [
+    {
+      "name": "v1-bytes-0-31",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "http",
+      "proof": "tYJe45yN2K2NJLqkikd-QN_mmL5qItaMWnKIttF8yEE"
+    },
+    {
+      "name": "v1-bytes-0-31",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "ws",
+      "proof": "cOaKgUBmzZVMiwcwCJNX79sKxMGj8wkWFsiVWUz1Fpk"
+    },
+    {
+      "name": "v1-all-ff",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "__________________________________________8",
+      "purpose": "http",
+      "proof": "Z92qwL4gw_cc2pWgCet2DGdOqs_vNlLvNW_aU9WuRQE"
+    },
+    {
+      "name": "v1-all-zero",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "purpose": "ws",
+      "proof": "REEW4G6vztiJBtMXqztKYoPe55JFnKgl5b1B5tBW67o"
+    },
+    {
+      "name": "v1-dash-underscore",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "-_---_---_---_---_---_---_---_---_---_----8",
+      "purpose": "http",
+      "proof": "dlE7lgaN0aJGv6jSF_bklCYBc3itQCLEw4xWevSVOrA"
+    }
+  ]
+}

@@ -287,6 +287,9 @@ the browser itself refuses a CDN, a remote font or a request to another host.
   of `ffmpeg` / `ffprobe` from `PATH`, and point go2rtc at the same ffmpeg. Unset (the default) changes nothing.
   A set value that is not an absolute path to an executable stops the backend at startup. The macOS app uses this
   to run its bundled copies. Set both variables together; the paths must not contain whitespace.
+- **Optional:** `SENTINEL_VERSION` (1-64 characters of `A-Za-z0-9._+-`) is the app version written into export
+  manifests, and stops the backend running `git`. Unset (the default) keeps today's `git describe`; with no `.git`
+  directory the version is `unknown`. An invalid value is ignored with a warning.
 - A Hikvision DVR/NVR or camera reachable over RTSP on your network
 
 ### `run.sh`: the whole lifecycle
@@ -642,6 +645,9 @@ clock calibration.
 (`app/appsecret.py`) reads it once at start-up, removes it from the environment so child processes never see it,
 and derives the go2rtc credentials from it. It is never logged. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed). `run.sh` and Docker never set it, so for them nothing changes.
 
+`GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
+
+With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.
 When the secret is set, the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off and answer 404 to everyone. With it unset they are served as before.
 
 ## Contributing

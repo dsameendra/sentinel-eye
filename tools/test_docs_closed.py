@@ -108,10 +108,16 @@ probe(client(), "anon+header", headers=hdr)
 out["anon /login"] = snap(client().get("/login"))
 out["anon /api/status"] = snap(client().get("/api/status"))
 out["anon /api/settings"] = snap(client().get("/api/settings"))
-auth.set_config({"bypass_cidrs": ["127.0.0.0/8"], "bypass_role": "viewer"})
+auth.set_config({"bypass_cidrs": ["127.0.0.0/8", "192.168.1.0/24"], "bypass_role": "viewer"})
+# "bypass" is loopback: with the secret unset it is a bypass viewer; with the secret set SEC-a/U-12 ignore bypass_cidrs
+# for loopback peers, so it is anonymous (see "loopback" expectations below). "lan" is a non-loopback peer inside the
+# bypass CIDR: a bypass viewer in both modes. (Logged frozen-test change, docs/mac/FROZEN.md.)
 probe(client("127.0.0.1"), "bypass")
 probe(client("127.0.0.1"), "bypass+header", headers=hdr)
 out["bypass /api/auth/me"] = {**snap(client("127.0.0.1").get("/api/auth/me")), "json": client("127.0.0.1").get("/api/auth/me").json()}
+probe(client("192.168.1.50"), "lan")
+probe(client("192.168.1.50"), "lan+header", headers=hdr)
+out["lan /api/auth/me"] = {**snap(client("192.168.1.50").get("/api/auth/me")), "json": client("192.168.1.50").get("/api/auth/me").json()}
 print("RESULT " + json.dumps(out))
 '''
 
@@ -180,10 +186,16 @@ def main():
         check(f"set, accounts, signed out: {p} -> gate's 302 to /login", r["status"] == 302 and (r["location"] or "").startswith("/login"), r)
         r = s[f"anon+header {p}"]
         check(f"set, accounts, signed out + header: {p} is not served", r["status"] in (302, 401, 404) and not r["paths"], r)
-        r = s[f"bypass {p}"]
-        check(f"set, trusted-network bypass: {p} -> 404", r["status"] == 404 and not r["paths"] and not r["openapi"], r)
-        r = s[f"bypass+header {p}"]
-        check(f"set, trusted-network bypass + header: {p} -> 404", r["status"] == 404 and not r["paths"], r)
+        r = s[f"lan {p}"]
+        check(f"set, trusted-network bypass (non-loopback peer): {p} -> 404", r["status"] == 404 and not r["paths"] and not r["openapi"], r)
+        r = s[f"lan+header {p}"]
+        check(f"set, trusted-network bypass (non-loopback peer) + header: {p} -> 404", r["status"] == 404 and not r["paths"], r)
+        # SEC-a: with the secret set, bypass_cidrs are ignored for loopback peers, so this is anonymous (gate 302), never 200.
+        for k in ("bypass", "bypass+header"):
+            r = s[f"{k} {p}"]
+            check(f"set, loopback peer inside bypass CIDR ({k}): {p} is anonymous (302 /login or 404), never 200, no schema",
+                  r["status"] in (302, 404) and not r["paths"] and not r["openapi"]
+                  and (r["status"] != 302 or (r["location"] or "").startswith("/login")), r)
 
     served = [k for k, v in s.items() if isinstance(v, dict) and v.get("status") == 200
               and (v.get("paths") or (("/docs" in k or "/redoc" in k or "openapi" in k) and v.get("openapi")))]
@@ -214,7 +226,9 @@ def main():
     check("set: signed-out GET /api/settings still 401", s["anon /api/settings"]["status"] == 401, s["anon /api/settings"])
     check("set: the app shell still served to a viewer (GET / 200)", s["vic /"]["status"] == 200, s["vic /"])
     check("set: no-accounts + header: GET / still served", s["noacct+header /"]["status"] == 200, s["noacct+header /"])
-    check("set: bypass viewer still a viewer", s["bypass /api/auth/me"]["json"].get("role") == "viewer", s["bypass /api/auth/me"])
+    check("set: bypass viewer (non-loopback peer) still a viewer", s["lan /api/auth/me"]["json"].get("role") == "viewer", s["lan /api/auth/me"])
+    check("set: loopback peer in bypass CIDR is anonymous, not a bypass viewer",
+          s["bypass /api/auth/me"]["json"].get("via") == "anon" and s["bypass /api/auth/me"]["json"].get("role") is None, s["bypass /api/auth/me"])
 
     print(f"\n{sum(PASS)}/{len(PASS)} passed")
     return all(PASS)

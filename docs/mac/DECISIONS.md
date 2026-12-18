@@ -25,7 +25,7 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
 | D-15 | Target platform and toolchain | Decided |
 | D-16 | Testing strategy | Decided (rev 2: LOCAL-ONLY tag for hardware-dependent checks) |
 | D-17 | New developer, CI and app dependencies: pins and licences | Decided 2026-12-17: **pre-approved** by the user's brief (pinned, justified, licence-checked); the register below is filled in by the unit that adds each tool |
-| D-18 | App-to-backend mutual authentication (port squatting) | Decided (rev 2, red-team RT1/RT2) |
+| D-18 | App-to-backend mutual authentication (port squatting) | Decided (rev 2, red-team RT1/RT2); **D-18 rev 2 (2026-12-18, red-team U-91): channel binding, same-connection credentials, no wildcard bind, listener ownership** |
 | D-19 | AirPlay / cast to a TV (replaces a Mac TV mode) | Decided 2026-12-17 as a requirement; mechanism is a spike (PLAN U-94) with a fail-closed fallback |
 | D-20 | Unit decisions recorded in Phase 3 (U-11 secret handling; CI toolchain fact) | Decided |
 
@@ -557,3 +557,65 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   from "no new route" to "one conditional route"), and the handshake must be domain-separated so it cannot be used as an
   oracle for the go2rtc credentials, which are HMACs under the same secret (AC-021).
 - **Parity IDs:** M-008, M-011, M-004, E-P1.
+
+### D-18 rev 2 (2026-12-18): channel binding (red-team U-91)
+
+- **Status:** Decided by the orchestrator within the approved architecture. Experiments E1..E4 (below) have
+  **run (2026-12-18)**, and their results are recorded in place; the design was adjusted where they required it (the backend
+  is now always started programmatically, item 4). Nothing of rev 1's hello has shipped, so the label is bumped.
+- **Gap in rev 1:** a **relay** that sits between the app and the real backend forwards the hello, returns the valid proof, and
+  then receives `X-Sentinel-App` (the raw secret) and the session cookie. The proof only showed that *some* connection reaches
+  the real backend, not that *this* connection does. Openings: LAN mode (backend on `0.0.0.0:P`, another process binds the more
+  specific `127.0.0.1:P`) and any reconnect to a stale port after the backend died.
+- **Decision (seven parts):**
+  1. **Channel binding.** `proof = HMAC-SHA256(secret, "sentinel-eye/app-hello/v2" 0x00 nonce 0x00 purpose 0x00 server_host
+     0x00 server_port 0x00 client_host 0x00 client_port)`, where server and client are the connection endpoints **as the
+     backend sees them** (`scope["server"]`, `scope["client"]`). The Swift client computes the expected proof from its own
+     `NWConnection` **remote** (= server) and **local** (= client) endpoints. A relay changes at least the client endpoint, so any
+     mismatch is a hard failure and no credential is sent. Normalisation is exact (SPEC SEC-a2: IP literals only, lowercase, no
+     zone, IPv4 dotted without leading zeros, IPv6 RFC 5952 compressed, IPv4-mapped IPv6 converted to IPv4, ports decimal ASCII);
+     shared vectors in `tools/vectors/hello.json` (AC-025). **E2 measured:** uvicorn's `scope` client/server tuples equal the
+     client's `getsockname()`/`getpeername()` exactly (HTTP and WebSocket); the `NWConnection` side is covered by AC-025.
+  2. **Same connection.** The hello and every credentialed request and WebSocket upgrade travel on the **same TCP connection**
+     (keep-alive); a new connection needs a new hello. **E2 measured:** uvicorn 0.53.0 with `--http h11` and `--http httptools`
+     accepts a WebSocket upgrade as the second request on a keep-alive connection after `GET /hello`, so this is feasible.
+  3. **No proxy headers (required, E3).** Default uvicorn trusts `X-Forwarded-For` from `127.0.0.1`
+     (`forwarded_allow_ips`), which turned `scope["client"]` into `["10.9.9.9", 0]`; with `proxy_headers=False` the client is
+     the real peer. So `proxy_headers=False` is mandatory, and the hello also refuses any request carrying a proxy header (the
+     U-12 list), so a relay cannot forge the endpoints the backend reports.
+  4. **LAN mode never binds `0.0.0.0`, and the backend is always started programmatically (E1, E4).** **E1 measured:** uvicorn
+     binds with `SO_REUSEADDR` only; with the backend on `0.0.0.0:P` a same-uid process with `SO_REUSEADDR` **can** bind
+     `127.0.0.1:P` and receives the loopback connects (the hijack is real); with the backend on explicit `127.0.0.1:P` plus
+     `LAN-IP:P`, a second process cannot bind `127.0.0.1:P` (refused in all option sets) and a `0.0.0.0:P` bind never receives
+     traffic for those addresses. Cross-uid was not tested (BSD semantics predict no sharing without `SO_REUSEPORT` on both,
+     unconfirmed for Apple): MANUAL_TEST item. **E4 measured:** two explicit sockets work **only** through the programmatic API
+     `uvicorn.Server(uvicorn.Config(app, proxy_headers=False)).serve(sockets=[sock127, sockLAN])`; the CLI `--fd` takes one int
+     (an AF_UNIX path) and cannot be used. Decision: the guardian always runs `launch.py script serve.py` (a new bundle
+     resource created by U-98) with the socket list (loopback only while LAN is off). The LAN data path (a device reaching
+     `LAN-IP:P`) was not exercised in the sandbox (`lsof` confirmed both listeners): MANUAL_TEST item. Also, before every
+     (re)connect the app checks with libproc that **every** listening socket on `P` belongs to the backend pid it spawned
+     (AC-028); this complements the hello and does not replace it.
+  5. **Label v1 to v2.** U-91's frozen tests and `tools/vectors/hello.json`, and U-02's stub hello and its frozen test, change
+     under PLAN unit **U-98**, each a **logged** frozen-test change in `docs/mac/FROZEN.md` (reviewed by a different test-author).
+  6. **Client requirements.** Fresh 32-byte `SecRandomCopyBytes` nonce per connection and per upgrade, canonical unpadded
+     base64url; hello with no `Cookie`, `X-Sentinel-App` or `Authorization`; require HTTP 200, a matching `purpose` echo and a
+     constant-time proof compare; no redirects; any non-200 or timeout is a hard failure and credentials are **never** retried
+     on that listener (AC-029, U-92).
+  7. **Residual, accepted:** a relay can **deny service**. It can never obtain credentials. Same-uid malware stays out of scope.
+- **Considered, not adopted: Unix-domain socket for app-to-backend traffic** (a `0700` directory, `getpeereid`).
+  - Pros: removes port squatting for the app's own traffic entirely; the kernel supplies the peer identity; no proof or
+    normalisation rules to get wrong.
+  - Cons: uvicorn needs a UDS listener next to TCP (the LAN web UI is TCP, so `sockets=[...]` again); the Swift transport
+    (`VerifiedConnection`, `LoopbackHTTP`, `LoopbackWebSocket`) must run HTTP and WebSocket over a UDS `NWConnection`; it does
+    not tell same-uid processes apart; go2rtc's API and RTSP stay on TCP regardless, so only half of the squatting surface goes
+    away; and the test fixtures (stub backend, squatter, Playback fixture) all assume TCP.
+  - **Kept as the fallback.** E2 showed channel binding is workable, so it is not needed now; it applies if a future uvicorn
+    stops keeping the connection open for the credentialed request or the upgrade.
+- **Experiments (done 2026-12-18; raw evidence in `docs/mac/spikes/SPIKE-6-d18.md`, being produced):** **E1** bind semantics; **E2** uvicorn keep-alive, upgrade as the second request, and `scope`
+  versus socket addresses; **E3** proxy-header trust; **E4** two explicit sockets (programmatic only). (The spec-writer's earlier
+  provisional "E3", `scope` versus `NWConnection` agreement, is merged into E2 for the server side and into AC-025 for the
+  Swift side.) Open: cross-uid bind (E1) and the LAN data path (E4) are MANUAL_TEST items for the clean-account run.
+- **Consequences:** new unit U-98 (PLAN), which also creates `Resources/serve.py`; new SPEC SEC-a2 rows and AC-025..AC-029,
+  AC-020/AC-021/AC-110 amended; U-92 and U-22 must implement the client requirements and the v2 message; U-19's guardian runs
+  `launch.py script serve.py` (not the uvicorn CLI); U-24 passes the bind list (loopback, plus the LAN address when LAN is on);
+  U-66's LAN-on audit expects exactly the two sockets of AC-027.
