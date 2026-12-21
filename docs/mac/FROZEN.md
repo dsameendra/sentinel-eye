@@ -61,6 +61,7 @@ change logged here.
 | U-92 | `mac/u92-verified-connection` | `docs/mac/frozen/U-92.md` | frozen (fails to compile until `ListenerOwnership`, `VerifiedConnection`, `LoopbackHTTP`, `LoopbackWebSocket` land) |
 | U-24 | `mac/u24-supervisor` | `docs/mac/frozen/U-24.md` | frozen (fails to compile until `Supervisor*`, `GuardianLaunch*`, and `#if DEBUG DevBackendOverride` land) |
 | U-28 | `mac/u28-design-system` | `docs/mac/frozen/U-28.md` | frozen (fails to compile until `SentinelCore/DesignSystem` and `SentinelEye/DesignSystem` land) |
+| U-70 | `mac/u70-bundle-build` | `docs/mac/frozen/U-70.md` | frozen (fails until productised `mac/build/` scripts and expanded `pins.env` land) |
 | U-39 | `mac/u39-playback-panes` | `docs/mac/frozen/U-39.md` | frozen (fails to compile until `PaneStore`, `PaneStoreRegistry`, `DisplayLinkScheduler` land) |
 | U-25 | `mac/u25-instance-safety` | `docs/mac/frozen/U-25.md` | frozen (fails to compile until `DataDirLock`, `OrphanSweeper`, `ForeignProbeClassifier`, `InstanceGuardPolicy`, `InstanceGuardStateMachine`, `PortInUseParser` land) |
 
