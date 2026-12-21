@@ -59,6 +59,7 @@ change logged here.
 | U-38 | `mac/u38-masterclock` | `docs/mac/frozen/U-38.md` | frozen (fails to compile until `MasterClock/**` lands) |
 | U-22 | `mac/u22-security-core` | `docs/mac/frozen/U-22.md` | frozen (fails to compile until `SentinelCore/Security` types land) |
 | U-28 | `mac/u28-design-system` | `docs/mac/frozen/U-28.md` | frozen (fails to compile until `SentinelCore/DesignSystem` and `SentinelEye/DesignSystem` land) |
+| U-39 | `mac/u39-playback-panes` | `docs/mac/frozen/U-39.md` | frozen (fails to compile until `PaneStore`, `PaneStoreRegistry`, `DisplayLinkScheduler` land) |
 
 Hash files present in `macapp` when this section was written (2026-12-18 listing of `docs/mac/frozen/`): U-01, U-02, U-04, U-05, U-06, U-10, U-11, U-12, U-13, U-19, U-20, U-91, U-97, U-99; U-08 and U-98 have their own files per the rows above. Rows other than U-05 are the `origin/macapp` rows unchanged; where they say "open" or "no hash file yet" the later orchestrator report is that U-02 (#23), U-05 (#32) and U-99 (#33) are merged (STATUS).
 
