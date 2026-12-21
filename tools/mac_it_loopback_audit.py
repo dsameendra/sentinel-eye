@@ -125,13 +125,18 @@ def _matches_process(observed_cmd, expected_proc):
     return False
 
 
+LAN_WEBRTC_PORT = "18555"
+
+
 def _classify_role(cmd, proto, port, expected_entries):
-    # Match role by process + protocol against vector entries.
+    # Match role by process + protocol (+ fixed LAN WebRTC port for go2rtc TCP).
     if cmd.lower().startswith("python"):
         return "app"
     if proto == "udp":
         return "webrtc"
-    # For go2rtc TCP listeners, caller may bind api/rtsp/webrtc on separate ports.
+    if _matches_process(cmd, "go2rtc") and proto == "tcp" and str(port) == LAN_WEBRTC_PORT:
+        return "webrtc"
+    # For other go2rtc TCP listeners, caller may bind api/rtsp/webrtc on separate ports.
     candidates = [e[3] for e in expected_entries if _matches_process(cmd, e[0]) and e[1].lower() == proto]
     return candidates[0] if candidates else None
 
@@ -200,7 +205,79 @@ def audit(listeners, lan_mode, lan_ip=None, vectors=None, allow_empty=False):
     return violations, checks
 
 
+def self_test():
+    """Deterministic self-test executed when invoked with no CLI arguments (CI)."""
+    passed = 0
+    total = 0
+
+    def check(name, condition):
+        nonlocal passed, total
+        total += 1
+        if condition:
+            passed += 1
+            print(f"PASS  {name}")
+        else:
+            print(f"FAIL  {name}", file=sys.stderr)
+
+    # 1. load_vectors() loads tools/vectors/listeners.json and fails closed on missing file.
+    vectors = load_vectors(VECTORS_PATH)
+    check("load_vectors loads lan_off", isinstance(vectors.get("lan_off"), list) and len(vectors["lan_off"]) > 0)
+    missing_raised = False
+    try:
+        load_vectors(os.path.join(os.path.dirname(VECTORS_PATH), "__does_not_exist__.json"))
+    except FileNotFoundError:
+        missing_raised = True
+    check("load_vectors fails closed on missing file", missing_raised)
+
+    # 2. Valid --lan off loopback listeners accepted.
+    lan_off_ok = [
+        ("go2rtc", "tcp", "127.0.0.1", "1984"),
+        ("go2rtc", "tcp", "127.0.0.1", "8554"),
+        ("go2rtc", "tcp", "127.0.0.1", "8555"),
+        ("go2rtc", "udp", "127.0.0.1", "8555"),
+        ("python3.14", "tcp", "127.0.0.1", "49200"),
+    ]
+    v, _ = audit(lan_off_ok, "off", vectors=vectors)
+    check("lan off accepts valid loopback listeners", v == [])
+
+    # 3. --lan off rejects wildcard, non-loopback, unexpected process, and zero listeners.
+    v_wild, _ = audit([("go2rtc", "tcp", "0.0.0.0", "8555")], "off", vectors=vectors)
+    check("lan off rejects 0.0.0.0 wildcard", len(v_wild) == 1)
+    v_star, _ = audit([("go2rtc", "tcp", "*", "8555")], "off", vectors=vectors)
+    check("lan off rejects * wildcard", len(v_star) == 1)
+    v_proc, _ = audit([("rogue", "tcp", "127.0.0.1", "49200")], "off", vectors=vectors)
+    check("lan off rejects unexpected process name", len(v_proc) == 1)
+    v_empty, _ = audit([], "off", vectors=vectors)
+    check("lan off rejects zero listeners", len(v_empty) == 1)
+    v_empty_allowed, _ = audit([], "off", vectors=vectors, allow_empty=True)
+    check("lan off allows zero listeners with allow_empty=True", v_empty_allowed == [])
+
+    # 4. --lan on accepts 127.0.0.1 + configured lan_ip and rejects wrong host / wildcard.
+    lan_ip = "192.168.1.50"
+    lan_on_ok = [
+        ("go2rtc", "tcp", "127.0.0.1", "1984"),
+        ("go2rtc", "tcp", "127.0.0.1", "8554"),
+        ("go2rtc", "tcp", lan_ip, "18555"),
+        ("go2rtc", "udp", lan_ip, "18555"),
+        ("python3.14", "tcp", "127.0.0.1", "18007"),
+        ("python3.14", "tcp", lan_ip, "18007"),
+    ]
+    v_on_ok, _ = audit(lan_on_ok, "on", lan_ip=lan_ip, vectors=vectors)
+    check("lan on accepts 127.0.0.1 and configured lan_ip", v_on_ok == [])
+    v_on_wrong, _ = audit([("python3.14", "tcp", "10.0.0.9", "18007")], "on", lan_ip=lan_ip, vectors=vectors)
+    check("lan on rejects unexpected non-loopback host", len(v_on_wrong) == 1)
+    v_on_wild, _ = audit([("go2rtc", "tcp", "*", "18555")], "on", lan_ip=lan_ip, vectors=vectors)
+    check("lan on rejects * wildcard", len(v_on_wild) == 1)
+
+    print(f"{passed}/{total} passed")
+    return 0 if passed == total else 1
+
+
 def main(argv=None):
+    effective_argv = sys.argv[1:] if argv is None else list(argv)
+    if not effective_argv:
+        return self_test()
+
     ap = argparse.ArgumentParser(description="Audit listening sockets for loopback/LAN policy (AC-110).")
     ap.add_argument("--lan", choices=("off", "on"), required=True, help="Expected LAN mode")
     ap.add_argument("--app-pid", type=int, help="Root app PID (descendants included)")
@@ -208,7 +285,7 @@ def main(argv=None):
     ap.add_argument("--lan-ip", default=None, help="Allowed LAN interface IP when --lan on")
     ap.add_argument("--vectors", default=VECTORS_PATH, help="Path to listeners.json")
     ap.add_argument("--allow-empty", action="store_true", help="Do not fail when zero listeners are observed")
-    args = ap.parse_args(argv)
+    args = ap.parse_args(effective_argv)
 
     try:
         vectors = load_vectors(args.vectors)
