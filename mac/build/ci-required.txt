@@ -8,3 +8,7 @@ mac/SentinelEye/Resources/serve.py
 mac/SentinelCore/Package.swift
 mac/build/pins.env
 tools/fetch_go2rtc.sh
+mac/project.yml
+mac/build/check_no_web.sh
+mac/build/check_app_sockets.sh
+mac/build/app_socket_allowlist.txt

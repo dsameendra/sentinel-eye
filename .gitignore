@@ -61,3 +61,7 @@ mac/spikes/bundling/build/
 
 # SwiftPM build output of the SentinelCore package
 mac/SentinelCore/.build/
+
+# XcodeGen output for the macOS app
+mac/SentinelEye.xcodeproj/
+mac/SentinelEye/Resources/Info.plist

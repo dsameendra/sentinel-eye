@@ -52,6 +52,7 @@ change logged here.
 | U-09 | `mac/u09-private-files` | `docs/mac/frozen/U-09.md` | frozen (secret-set creation cases fail until `os.open(..., 0o600)` lands) |
 | U-100 | `mac/u100-no-stun` | `docs/mac/frozen/U-100.md` | frozen (tests fail until `webrtc.ice_servers: []` lands) |
 | U-03 | `mac/u03-playclient` (PR #35) | `docs/mac/frozen/U-03.md` | frozen |
+| U-21 | `mac/u21-skeleton` | `docs/mac/frozen/U-21.md` | frozen (failing tests; implementer next) |
 
 Hash files present in `macapp` when this section was written (2026-12-18 listing of `docs/mac/frozen/`): U-01, U-02, U-04, U-05, U-06, U-10, U-11, U-12, U-13, U-19, U-20, U-91, U-97, U-99; U-08 and U-98 have their own files per the rows above. Rows other than U-05 are the `origin/macapp` rows unchanged; where they say "open" or "no hash file yet" the later orchestrator report is that U-02 (#23), U-05 (#32) and U-99 (#33) are merged (STATUS).
 
