@@ -1,5 +1,5 @@
 """Runs go2rtc as a child process and keeps its stream list in sync with our settings."""
-import errno, ipaddress, json, os, stat, subprocess, sys, threading, time, urllib.parse, urllib.request
+import errno, ipaddress, json, os, re, secrets, shutil, socket, stat, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import appsecret
@@ -12,6 +12,161 @@ RTSP_PORT = int(os.environ.get("SENTINEL_RTSP_PORT", 8554))
 WEBRTC_PORT = int(os.environ.get("SENTINEL_WEBRTC_PORT", 8555))
 API = f"http://127.0.0.1:{API_PORT}"
 BIN = Path(binpath.GO2RTC) if binpath.GO2RTC else ROOT / "bin" / "go2rtc"   # the macOS app bundles its own
+
+FORBIDDEN_PORTS = {
+    8007, 1984, 8554, 8555, 8081, 1990, 1994, 8654, 8656, 8664, 8665, 18007, 18555,
+}
+_ALLOW_PATHS = ["/api/streams", "/api/ws"]
+_UNIX_SOCK_LIMIT = 103
+_MAX_SPAWN_ATTEMPTS = 5
+_RFC1918 = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+)
+_INET_RE = re.compile(r"\binet\s+(\d+\.\d+\.\d+\.\d+)\b")
+
+_active_socket_path = None
+_active_rtsp_port = None
+_last_rtsp_port = None
+_fallback_socket_dir = None
+_fallback_socket_path = None
+
+
+def _cleanup_fallback_socket_dir():
+    global _fallback_socket_dir, _fallback_socket_path
+    if _fallback_socket_dir is not None:
+        d = _fallback_socket_dir
+        _fallback_socket_dir = None
+        _fallback_socket_path = None
+        try:
+            shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def _get_fallback_socket_path() -> str:
+    global _fallback_socket_dir, _fallback_socket_path
+    if _fallback_socket_path is None:
+        _fallback_socket_dir, _fallback_socket_path = _make_socket_dir()
+    return _fallback_socket_path
+
+
+def local_ipv4_interfaces() -> set[str]:
+    """Return IPv4 addresses configured on local interfaces without external deps."""
+    addrs: set[str] = set()
+    cmds = (["ifconfig"], ["ip", "-4", "addr", "show"])
+    for cmd in cmds:
+        try:
+            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        text = out.decode("utf-8", errors="ignore") if isinstance(out, bytes) else str(out)
+        for m in _INET_RE.finditer(text):
+            try:
+                addrs.add(str(ipaddress.IPv4Address(m.group(1))))
+            except ValueError:
+                pass
+        if addrs:
+            break
+    return addrs
+
+
+def lan_state(bind: str | None, interfaces=None) -> bool:
+    """True only when bind is a valid RFC 1918 IPv4 literal present on a local interface.
+
+    Never raises on invalid input; rejects wildcard (0.0.0.0), loopback, link-local,
+    CGNAT (100.64.0.0/10), IPv6, CIDR, ports, and hostnames.
+    """
+    if type(bind) is not str or not bind:
+        return False
+    if not all(c in "0123456789." for c in bind):
+        return False
+    try:
+        ip = ipaddress.IPv4Address(bind)
+    except ValueError:
+        return False
+    if not any(ip in net for net in _RFC1918):
+        return False
+    ifaces = local_ipv4_interfaces() if interfaces is None else interfaces
+    return str(ip) in ifaces
+
+
+def _pick_rtsp_port() -> int:
+    """Pick a free loopback TCP port for go2rtc's RTSP listener, avoiding FORBIDDEN_PORTS and rotating."""
+    global _last_rtsp_port
+    for _ in range(64):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        if port not in FORBIDDEN_PORTS and port != _last_rtsp_port:
+            _last_rtsp_port = port
+            return port
+    raise RuntimeError("could not pick a free RTSP port")
+
+
+def _make_socket_dir(existing: str | Path | None = None) -> tuple[Path, str]:
+    """Create (or validate an existing) 0700 owner-only socket dir and check the Unix socket path limit.
+
+    Never echoes paths in exception messages.
+    """
+    uid = os.getuid()
+    if existing is not None:
+        d = Path(existing)
+        try:
+            st = os.lstat(d)
+        except OSError:
+            raise ValueError("go2rtc socket directory is inaccessible") from None
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise ValueError("go2rtc socket directory is not a regular directory")
+        if st.st_uid != uid:
+            raise ValueError("go2rtc socket directory is not owned by the current user")
+        if stat.S_IMODE(st.st_mode) != 0o700:
+            raise ValueError("go2rtc socket directory permissions are too wide")
+        sock_path = os.path.join(str(d), "g.sock")
+        if len(sock_path.encode("utf-8")) > _UNIX_SOCK_LIMIT:
+            raise ValueError("go2rtc socket path exceeds unix limit")
+        return d, sock_path
+
+    base = tempfile.gettempdir()
+    d = Path(base) / f"se-{secrets.token_hex(4)}"
+    sock_path = os.path.join(str(d), "g.sock")
+    if len(sock_path.encode("utf-8")) > _UNIX_SOCK_LIMIT:
+        raise ValueError("go2rtc socket path exceeds unix limit")
+    os.mkdir(d, 0o700)
+    try:
+        st = os.lstat(d)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise ValueError("go2rtc socket directory is not a regular directory")
+        if st.st_uid != uid:
+            raise ValueError("go2rtc socket directory is not owned by the current user")
+        if stat.S_IMODE(st.st_mode) != 0o700:
+            raise ValueError("go2rtc socket directory permissions are too wide")
+    except BaseException:
+        try:
+            os.rmdir(d)
+        except OSError:
+            pass
+        raise
+    return d, sock_path
+
+
+def _listener_pids(port: int) -> set[int]:
+    """Return PIDs reported by lsof as LISTENing on TCP 127.0.0.1:<port>."""
+    try:
+        out = subprocess.check_output(
+            ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-F", "p"],
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    text = out.decode("utf-8", errors="ignore") if isinstance(out, bytes) else str(out)
+    pids: set[int] = set()
+    for line in text.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pids.add(int(line[1:]))
+    return pids
 
 
 def _webrtc_host() -> str:
@@ -106,14 +261,56 @@ def render_config(s: Settings) -> str:
     # Only when the Mac app bundles its own ffmpeg: go2rtc's ffmpeg: sources would otherwise look for one on PATH.
     # Gated on SENTINEL_FFMPEG being set (not on "differs from the default") so the unset config stays byte-identical.
     ffmpeg_bin = f"ffmpeg:\n  bin: {json.dumps(binpath.FFMPEG)}\n" if os.environ.get("SENTINEL_FFMPEG") else ""
-    lines = [BASE_CONFIG + ffmpeg_bin, "streams:"]
+    if not appsecret.enabled():
+        lines = [BASE_CONFIG + ffmpeg_bin, "streams:"]
+        streams = desired_streams(s)
+        if not streams:
+            lines[-1] = "streams: {}"
+        for name, src in streams.items():
+            lines.append(f"  {name}: {json.dumps(src)}")   # a JSON string is a valid YAML scalar
+        keep = [n for n in streams if n.endswith("_sub")]
+        if keep:   # sub-streams stay connected so the grid starts instantly (and motion/AI can use them later)
+            lines.append("preload:")
+            lines += [f"  {n}: video" for n in keep]
+        return "\n".join(lines) + "\n"
+
+    creds = appsecret.go2rtc_credentials()
+    sock_path = _active_socket_path if _active_socket_path is not None else _get_fallback_socket_path()
+    rtsp_port = _active_rtsp_port if _active_rtsp_port is not None else _pick_rtsp_port()
+    if lan_state(WEBRTC_HOST):
+        webrtc_bind = WEBRTC_HOST
+        webrtc_filter = f"    ips: [{json.dumps(WEBRTC_HOST)}]"
+    else:
+        webrtc_bind = "127.0.0.1"
+        webrtc_filter = '    interfaces: ["lo0"]'
+    addr = f"{webrtc_bind}:{WEBRTC_PORT}"
+    base = f"""api:
+  listen: ""
+  unix_listen: {json.dumps(sock_path)}
+  username: {json.dumps(creds.api_user)}
+  password: {json.dumps(creds.api_password)}
+  local_auth: true
+  allow_paths: {json.dumps(_ALLOW_PATHS)}
+rtsp:
+  listen: "127.0.0.1:{rtsp_port}"
+webrtc:
+  listen: {json.dumps(addr)}
+  ice_servers: []
+  candidates: [{json.dumps(addr)}]
+  filters:
+    networks: ["udp4", "tcp4"]
+{webrtc_filter}
+log:
+  level: info
+"""
+    lines = [base + ffmpeg_bin, "streams:"]
     streams = desired_streams(s)
     if not streams:
         lines[-1] = "streams: {}"
     for name, src in streams.items():
-        lines.append(f"  {name}: {json.dumps(src)}")   # a JSON string is a valid YAML scalar
-    keep = [n for n in streams if n.endswith("_sub")]
-    if keep:   # sub-streams stay connected so the grid starts instantly (and motion/AI can use them later)
+        lines.append(f"  {appsecret.internal_stream_name(name)}: {json.dumps(src)}")
+    keep = [appsecret.internal_stream_name(n) for n in streams if n.endswith("_sub")]
+    if keep:
         lines.append("preload:")
         lines += [f"  {n}: video" for n in keep]
     return "\n".join(lines) + "\n"
@@ -138,6 +335,16 @@ class Go2rtc:
         self.proc = None
         self._stop = False
         self._lock = threading.Lock()
+        self._socket_dir = None
+
+    def _cleanup_socket_dir(self):
+        if self._socket_dir is not None:
+            d = self._socket_dir
+            self._socket_dir = None
+            try:
+                shutil.rmtree(d, ignore_errors=True)
+            except OSError:
+                pass
 
     @staticmethod
     def _write_config_private(text):
@@ -184,20 +391,66 @@ class Go2rtc:
         with f:
             f.write(text)
 
+    def _verify_rtsp_listener(self, port: int, pid: int, is_up: bool = False) -> bool:
+        """Verify the RTSP listener PID; fail closed (require pids == {pid}) once go2rtc is up."""
+        pids = _listener_pids(port)
+        if is_up:
+            return pids == {pid}
+        return not any(p != pid for p in pids)
+
+    def _popen(self, log, umask=None):
+        """Single Popen call site so go2rtc is always launched through BIN."""
+        kw = {"stdout": log, "stderr": subprocess.STDOUT}
+        if umask is not None:
+            kw["umask"] = umask
+        return subprocess.Popen([str(BIN), "-config", str(CONFIG)], **kw)
+
     def _spawn(self):
+        global _active_socket_path, _active_rtsp_port
         DATA.mkdir(exist_ok=True)
-        if appsecret.enabled():
-            self._write_config_private(render_config(self.get_settings()))
-        else:
+        if not appsecret.enabled():
             CONFIG.write_text(render_config(self.get_settings()))
             CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
-        rotate_log(DATA / "go2rtc.log")
-        with open(DATA / "go2rtc.log", "ab") as log:   # the child keeps its own copy of the fd
-            self.proc = subprocess.Popen([str(BIN), "-config", str(CONFIG)], stdout=log, stderr=subprocess.STDOUT)
-        for _ in range(50):
-            if self.up():
+            rotate_log(DATA / "go2rtc.log")
+            with open(DATA / "go2rtc.log", "ab") as log:   # the child keeps its own copy of the fd
+                self.proc = self._popen(log)
+            for _ in range(50):
+                if self.up():
+                    return
+                time.sleep(0.1)
+            return
+
+        for attempt in range(_MAX_SPAWN_ATTEMPTS):
+            self._cleanup_socket_dir()
+            _cleanup_fallback_socket_dir()
+            try:
+                sock_dir, sock_path = _make_socket_dir()
+            except ValueError:
+                self.proc = None
+                print("go2rtc: refusing to start (invalid socket directory)", file=sys.stderr, flush=True)
                 return
-            time.sleep(0.1)
+            rtsp_port = _pick_rtsp_port()
+            self._socket_dir = sock_dir
+            _active_socket_path = sock_path
+            _active_rtsp_port = rtsp_port
+            self._write_config_private(render_config(self.get_settings()))
+            rotate_log(DATA / "go2rtc.log")
+            with open(DATA / "go2rtc.log", "ab") as log:   # the child keeps its own copy of the fd
+                self.proc = self._popen(log, umask=0o077)
+            is_up = False
+            for _ in range(50):
+                if self.up():
+                    is_up = True
+                    break
+                time.sleep(0.1)
+            if self._verify_rtsp_listener(rtsp_port, self.proc.pid, is_up=is_up):
+                return
+            print(f"go2rtc: RTSP port occupied by another process (attempt {attempt + 1}/{_MAX_SPAWN_ATTEMPTS})",
+                  file=sys.stderr, flush=True)
+            self._kill()
+            self.proc = None
+        self._cleanup_socket_dir()
+        print("go2rtc: gave up after RTSP port was squatted", file=sys.stderr, flush=True)
 
     def _try_spawn(self):
         """_spawn for the sync and watchdog paths: a vanished or unrunnable binary (OSError) is logged without any
@@ -223,6 +476,8 @@ class Go2rtc:
     def stop(self):
         self._stop = True
         self._kill()
+        self._cleanup_socket_dir()
+        _cleanup_fallback_socket_dir()
 
     def sync(self):
         """Apply new settings: regenerate the config and restart go2rtc (viewers reconnect by themselves)."""

@@ -207,10 +207,25 @@ def run(scratch):
               st[k])
     check("set: unencrypted recorder's rtsp:// strings unchanged by the secret", st["rtsp"] == un["rtsp"] and
           st["rtsp"]["main"].startswith("rtsp://"), st["rtsp"])
-    exp = st["base_config"] + "\nstreams:\n" + "".join(
-        f"  c1_{n}: {json.dumps(trio(paths['spaced'], dq)[t])}\n" for n, t in (("sub", "sub"), ("main", "main"), ("main_h264", "h264"))
-    ) + "preload:\n  c1_sub: video\n"
-    check("set: render_config carries the quoted strings", st["render_spaced"] == exp, st["render_spaced"])
+    import yaml
+    parsed = yaml.safe_load(st["render_spaced"])
+    prev_secret = os.environ.get("SENTINEL_APP_SECRET")
+    try:
+        os.environ["SENTINEL_APP_SECRET"] = SECRET
+        sys.path.insert(0, str(APP))
+        import appsecret
+        internal = appsecret.internal_stream_name
+        exp_streams = {internal(f"c1_{n}"): trio(paths["spaced"], dq)[t]
+                       for n, t in (("sub", "sub"), ("main", "main"), ("main_h264", "h264"))}
+        exp_preload = {internal("c1_sub"): "video"}
+    finally:
+        if prev_secret is None:
+            os.environ.pop("SENTINEL_APP_SECRET", None)
+        else:
+            os.environ["SENTINEL_APP_SECRET"] = prev_secret
+    check("set: render_config carries the quoted strings",
+          isinstance(parsed, dict) and parsed.get("streams") == exp_streams and parsed.get("preload") == exp_preload,
+          st["render_spaced"])
 
     # ---- desired_streams omits an unquotable stream and does not log the path
     omit_cases = []

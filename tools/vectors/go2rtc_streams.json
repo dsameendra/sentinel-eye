@@ -1,0 +1,29 @@
+{
+  "description": "Shared vectors for appsecret.internal_stream_name(public_name) (docs/mac/SPEC.md SEC-b item 4, AC-012, AC-035). Derivation: key = ASCII bytes of secret string (NOT base64-decoded); msg = label UTF-8 + 0x00 + public_name UTF-8; output = lowercase hex HMAC-SHA256 digest truncated to first 32 characters (128 bits).",
+  "algorithm": "HMAC-SHA256",
+  "key_encoding": "ascii bytes of the secret string",
+  "message": "label + 0x00 + public_name (utf-8)",
+  "output_encoding": "lowercase hex, first 32 characters",
+  "label": "sentinel-eye/go2rtc-stream/v1",
+  "name_length": 32,
+  "vectors": [
+    {
+      "name": "v1-stream-names",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "streams": {
+        "c1_sub": "c6286cead4fc3f4fa714b2a4ed62c8b0",
+        "c1_main": "112b3461346b8ac26beef2f3b851be5b",
+        "c1_main_h264": "6b572df139a99147e201b1ea546e11b3"
+      }
+    },
+    {
+      "name": "v2-stream-names",
+      "secret": "Bg0UGyIpMDc-RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N8",
+      "streams": {
+        "c1_sub": "17142d556d605c0765dab60303e64316",
+        "c1_main": "1f88e142211f5a4822f4e73059acb5f6",
+        "c1_main_h264": "bd77f53044ef810d070960fadd09b42e"
+      }
+    }
+  ]
+}
