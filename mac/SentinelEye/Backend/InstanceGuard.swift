@@ -128,7 +128,7 @@ final class InstanceGuard: ObservableObject {
             return .failure(error)
         }
 
-        let recorded: [ProcessIdentity]
+        let recorded: [ChildProcessIdentity]
         switch readRecordedChildren() {
         case .missing:
             return .success(OrphanSweepResult(killed: [], skipped: [], remainingRecords: []))
@@ -177,7 +177,7 @@ final class InstanceGuard: ObservableObject {
     func recordChildProcess(pid: pid_t) {
         guard lock.isHeld, pid > 0 else { return }
         guard let startTime = ProcessInspector.startTime(for: pid) else { return }
-        var records: [ProcessIdentity]
+        var records: [ChildProcessIdentity]
         switch readRecordedChildren() {
         case let .ok(existing):
             records = existing.filter { $0.pid != pid }
@@ -187,7 +187,7 @@ final class InstanceGuard: ObservableObject {
             Supervisor.appendLogLine("overwriting unreadable children state while recording pid=\(pid): \(reason)", to: logFilePath)
             records = []
         }
-        records.append(ProcessIdentity(pid: pid, startTime: startTime))
+        records.append(ChildProcessIdentity(pid: pid, startTime: startTime))
         writeRecordedChildren(deduplicateByPID(records))
     }
 
@@ -388,7 +388,7 @@ final class InstanceGuard: ObservableObject {
     }
 
     private enum ReadChildrenResult {
-        case ok([ProcessIdentity])
+        case ok([ChildProcessIdentity])
         case missing
         case error(String)
     }
@@ -441,14 +441,14 @@ final class InstanceGuard: ObservableObject {
         }
 
         do {
-            let decoded = try JSONDecoder().decode([ProcessIdentity].self, from: data)
+            let decoded = try JSONDecoder().decode([ChildProcessIdentity].self, from: data)
             return .ok(decoded)
         } catch {
             return .error("children state JSON decode failed: \(error.localizedDescription)")
         }
     }
 
-    private func writeRecordedChildren(_ records: [ProcessIdentity]) {
+    private func writeRecordedChildren(_ records: [ChildProcessIdentity]) {
         guard lock.isHeld else { return }
         let path = childrenStateURL.path
 
@@ -490,9 +490,9 @@ final class InstanceGuard: ObservableObject {
         }
     }
 
-    private func deduplicateByPID(_ records: [ProcessIdentity]) -> [ProcessIdentity] {
+    private func deduplicateByPID(_ records: [ChildProcessIdentity]) -> [ChildProcessIdentity] {
         var seen: Set<pid_t> = []
-        var result: [ProcessIdentity] = []
+        var result: [ChildProcessIdentity] = []
         result.reserveCapacity(records.count)
         for record in records where seen.insert(record.pid).inserted {
             result.append(record)

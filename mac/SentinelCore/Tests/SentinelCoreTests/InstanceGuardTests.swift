@@ -26,7 +26,7 @@
 //       public func release()
 //   }
 //
-//   public struct ProcessIdentity: Equatable, Sendable, Codable {
+//   public struct ChildProcessIdentity: Equatable, Sendable, Codable {
 //       public let pid: pid_t
 //       public let startTime: TimeInterval
 //       public init(pid: pid_t, startTime: TimeInterval)
@@ -44,20 +44,20 @@
 //   }
 //
 //   public struct OrphanSweepResult: Equatable, Sendable {
-//       public let killed: [ProcessIdentity]
-//       public let skipped: [ProcessIdentity]
-//       public let remainingRecords: [ProcessIdentity]
+//       public let killed: [ChildProcessIdentity]
+//       public let skipped: [ChildProcessIdentity]
+//       public let remainingRecords: [ChildProcessIdentity]
 //       public init(
-//           killed: [ProcessIdentity],
-//           skipped: [ProcessIdentity],
-//           remainingRecords: [ProcessIdentity]
+//           killed: [ChildProcessIdentity],
+//           skipped: [ChildProcessIdentity],
+//           remainingRecords: [ChildProcessIdentity]
 //       )
 //   }
 //
 //   public enum OrphanSweeper {
 //       public static func sweepOrphans(
 //           lock: DataDirLock,
-//           recorded: [ProcessIdentity],
+//           recorded: [ChildProcessIdentity],
 //           liveProcesses: [ObservedProcess],
 //           selfPID: pid_t = getpid(),
 //           kill: (pid_t, Int32) -> Void
@@ -262,7 +262,7 @@ struct OrphanSweeperTests {
         let unlocked = DataDirLock(dataDirectory: dir)
         #expect(!unlocked.isHeld)
 
-        let recorded = [ProcessIdentity(pid: 4242, startTime: 1_700_000_100)]
+        let recorded = [ChildProcessIdentity(pid: 4242, startTime: 1_700_000_100)]
         let live = [
             ObservedProcess(
                 pid: 4242,
@@ -305,7 +305,7 @@ struct OrphanSweeperTests {
         #expect(throws: OrphanSweepError.lockNotHeld) {
             _ = try OrphanSweeper.sweepOrphans(
                 lock: challenger,
-                recorded: [ProcessIdentity(pid: 5151, startTime: 1_700_000_200)],
+                recorded: [ChildProcessIdentity(pid: 5151, startTime: 1_700_000_200)],
                 liveProcesses: [
                     ObservedProcess(pid: 5151, startTime: 1_700_000_200, executablePath: "/bin/go2rtc"),
                 ],
@@ -325,8 +325,8 @@ struct OrphanSweeperTests {
         try lock.acquire()
         defer { lock.release() }
 
-        let go2rtc = ProcessIdentity(pid: 2001, startTime: 1_700_000_001.5)
-        let python = ProcessIdentity(pid: 2002, startTime: 1_700_000_002.25)
+        let go2rtc = ChildProcessIdentity(pid: 2001, startTime: 1_700_000_001.5)
+        let python = ChildProcessIdentity(pid: 2002, startTime: 1_700_000_002.25)
         let live = [
             ObservedProcess(
                 pid: 2001,
@@ -371,11 +371,11 @@ struct OrphanSweeperTests {
         try lock.acquire()
         defer { lock.release() }
 
-        let reused = ProcessIdentity(pid: 4001, startTime: 1_700_000_010)
-        let negative = ProcessIdentity(pid: -1, startTime: 1_700_000_010)
-        let zero = ProcessIdentity(pid: 0, startTime: 1_700_000_010)
-        let selfRecord = ProcessIdentity(pid: 7777, startTime: 1_700_000_010)
-        let alreadyGone = ProcessIdentity(pid: 4002, startTime: 1_700_000_010)
+        let reused = ChildProcessIdentity(pid: 4001, startTime: 1_700_000_010)
+        let negative = ChildProcessIdentity(pid: -1, startTime: 1_700_000_010)
+        let zero = ChildProcessIdentity(pid: 0, startTime: 1_700_000_010)
+        let selfRecord = ChildProcessIdentity(pid: 7777, startTime: 1_700_000_010)
+        let alreadyGone = ChildProcessIdentity(pid: 4002, startTime: 1_700_000_010)
 
         let live = [
             ObservedProcess(

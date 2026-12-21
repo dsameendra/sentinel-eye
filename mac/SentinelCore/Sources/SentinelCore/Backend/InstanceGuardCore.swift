@@ -98,7 +98,7 @@ public final class DataDirLock: @unchecked Sendable {
     }
 }
 
-public struct ProcessIdentity: Equatable, Sendable, Codable {
+public struct ChildProcessIdentity: Equatable, Sendable, Codable {
     public let pid: pid_t
     public let startTime: TimeInterval
 
@@ -125,14 +125,14 @@ public enum OrphanSweepError: Error, Equatable, Sendable {
 }
 
 public struct OrphanSweepResult: Equatable, Sendable {
-    public let killed: [ProcessIdentity]
-    public let skipped: [ProcessIdentity]
-    public let remainingRecords: [ProcessIdentity]
+    public let killed: [ChildProcessIdentity]
+    public let skipped: [ChildProcessIdentity]
+    public let remainingRecords: [ChildProcessIdentity]
 
     public init(
-        killed: [ProcessIdentity],
-        skipped: [ProcessIdentity],
-        remainingRecords: [ProcessIdentity]
+        killed: [ChildProcessIdentity],
+        skipped: [ChildProcessIdentity],
+        remainingRecords: [ChildProcessIdentity]
     ) {
         self.killed = killed
         self.skipped = skipped
@@ -149,7 +149,7 @@ public enum OrphanSweeper {
     /// bundle paths still match while PID reuse is safely skipped.
     public static func sweepOrphans(
         lock: DataDirLock,
-        recorded: [ProcessIdentity],
+        recorded: [ChildProcessIdentity],
         liveProcesses: [ObservedProcess],
         selfPID: pid_t = getpid(),
         kill: (pid_t, Int32) -> Void
@@ -164,8 +164,8 @@ public enum OrphanSweeper {
             liveByPID[proc.pid] = proc
         }
 
-        var killed: [ProcessIdentity] = []
-        var skipped: [ProcessIdentity] = []
+        var killed: [ChildProcessIdentity] = []
+        var skipped: [ChildProcessIdentity] = []
 
         for record in recorded {
             guard record.pid > 0, record.pid != selfPID else {
