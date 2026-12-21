@@ -1,0 +1,77 @@
+name: SentinelEye
+options:
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  SentinelCore:
+    path: SentinelCore
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    ARCHS: arm64
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_APP_SANDBOX: NO
+targets:
+  SentinelEye:
+    type: application
+    platform: macOS
+    sources:
+      - path: SentinelEye/App
+      - path: SentinelEye/Resources/Assets.xcassets
+    dependencies:
+      - package: SentinelCore
+    entitlements:
+      path: SentinelEye/Resources/SentinelEye.entitlements
+    info:
+      path: SentinelEye/Resources/Info.plist
+      properties:
+        CFBundleIdentifier: com.sentineleye.app
+        CFBundleDisplayName: Sentinel Eye
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "26.0"
+        LSMultipleInstancesProhibited: true
+        NSLocalNetworkUsageDescription: "Sentinel Eye connects to your Hikvision recorder and cameras on your local network."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sentineleye.app
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+  SentinelEyeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: SentinelEyeTests
+    dependencies:
+      - target: SentinelEye
+      - package: SentinelCore
+    settings:
+      base:
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SentinelEye.app/Contents/MacOS/SentinelEye"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+  SentinelEyeUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: SentinelEyeUITests
+    dependencies:
+      - target: SentinelEye
+    settings:
+      base:
+        TEST_TARGET_NAME: SentinelEye
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  SentinelEye:
+    build:
+      targets:
+        SentinelEye: all
+    test:
+      targets:
+        - SentinelEyeTests
+        - SentinelEyeUITests

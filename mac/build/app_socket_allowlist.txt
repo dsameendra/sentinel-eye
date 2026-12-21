@@ -1,0 +1,4 @@
+# Allowlist of mac/SentinelEye Swift files permitted to reference URLSession, URLRequest, or WKWebView.
+# One repo-relative path per line (e.g. mac/SentinelEye/App/Example.swift).
+# Blank lines and lines starting with '#' are ignored.
+# Initially empty per AC-030(b).
