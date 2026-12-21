@@ -21,12 +21,16 @@ targets:
     type: application
     platform: macOS
     sources:
-      - path: SentinelEye/App
+      - path: SentinelEye
+        excludes:
+          - "Resources/**"
       - path: SentinelEye/Resources/Assets.xcassets
     dependencies:
       - package: SentinelCore
     entitlements:
       path: SentinelEye/Resources/SentinelEye.entitlements
+      properties:
+        com.apple.security.cs.disable-library-validation: true
     info:
       path: SentinelEye/Resources/Info.plist
       properties:
