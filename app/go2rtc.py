@@ -1,5 +1,5 @@
 """Runs go2rtc as a child process and keeps its stream list in sync with our settings."""
-import errno, ipaddress, json, os, re, secrets, shutil, socket, stat, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import base64, errno, http.client, ipaddress, json, os, re, secrets, shutil, socket, stat, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import appsecret
@@ -329,6 +329,27 @@ def rotate_log(path, max_bytes=LOG_MAX_BYTES):
         pass   # no log yet, or it can't be rotated: carry on and append to it
 
 
+_MAX_API_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP/1.1 connection over a local AF_UNIX socket."""
+
+    def __init__(self, sock_path, timeout=3):
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect(self._sock_path)
+        except BaseException:
+            sock.close()
+            raise
+        self.sock = sock
+
+
 class Go2rtc:
     def __init__(self, get_settings):
         self.get_settings = get_settings
@@ -492,10 +513,40 @@ class Go2rtc:
                 if (self.proc is None or self.proc.poll() is not None) and not self._stop:
                     self._try_spawn()
 
+    def socket_path(self) -> str | None:
+        """Return the active unix socket path for go2rtc's API, or None if not ready."""
+        if self._socket_dir is not None:
+            return os.path.join(str(self._socket_dir), "g.sock")
+        return _active_socket_path
+
+    def _auth_header(self) -> str | None:
+        """Return HTTP Basic Authorization header for go2rtc API when app secret is set; never logged."""
+        if not appsecret.enabled():
+            return None
+        creds = appsecret.go2rtc_credentials()
+        token = base64.b64encode(f"{creds.api_user}:{creds.api_password}".encode("utf-8")).decode("ascii")
+        return f"Basic {token}"
+
     # -- API (read-only)
     def _get(self, path, timeout=3):
-        with urllib.request.urlopen(API + path, timeout=timeout) as r:
-            return json.loads(r.read() or b"null")
+        if not appsecret.enabled():
+            with urllib.request.urlopen(API + path, timeout=timeout) as r:
+                return json.loads(r.read() or b"null")
+        sock_path = self.socket_path()
+        if not sock_path:
+            raise OSError("go2rtc socket not ready")
+        conn = _UnixHTTPConnection(sock_path, timeout=timeout)
+        try:
+            conn.request("GET", path, headers={"Authorization": self._auth_header()})
+            resp = conn.getresponse()
+            body = resp.read(_MAX_API_RESPONSE_BYTES + 1)
+            if len(body) > _MAX_API_RESPONSE_BYTES:
+                raise OSError("go2rtc API response too large")
+            if resp.status >= 400:
+                raise OSError(f"go2rtc API HTTP {resp.status}")
+            return json.loads(body or b"null")
+        finally:
+            conn.close()
 
     def up(self) -> bool:
         try:
@@ -509,5 +560,14 @@ class Go2rtc:
             streams = self._get("/api/streams") or {}
         except Exception:
             return {}
-        return {n: {"producers": len(v.get("producers") or []), "consumers": len(v.get("consumers") or [])}
-                for n, v in streams.items()}
+        if not appsecret.enabled():
+            return {n: {"producers": len(v.get("producers") or []), "consumers": len(v.get("consumers") or [])}
+                    for n, v in streams.items()}
+        rev = {appsecret.internal_stream_name(pub): pub for pub in desired_streams(self.get_settings())}
+        out = {}
+        for n, v in streams.items():
+            pub = rev.get(n)
+            if pub is None:
+                continue
+            out[pub] = {"producers": len(v.get("producers") or []), "consumers": len(v.get("consumers") or [])}
+        return out
