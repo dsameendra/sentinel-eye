@@ -45,6 +45,7 @@ rtsp:
   listen: "127.0.0.1:8554"
 webrtc:
   listen: ":8555"
+  ice_servers: []
 log:
   level: info
 
