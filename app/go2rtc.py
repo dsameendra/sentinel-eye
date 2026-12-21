@@ -1,5 +1,5 @@
 """Runs go2rtc as a child process and keeps its stream list in sync with our settings."""
-import ipaddress, json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
+import errno, ipaddress, json, os, stat, subprocess, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import appsecret
@@ -138,10 +138,58 @@ class Go2rtc:
         self._stop = False
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _write_config_private(text):
+        """Write go2rtc.yaml owner-only from the first byte (it can hold the recorder password): created with
+        os.open(..., 0o600) so no umask or later chmod is needed, refusing symlinks and non-regular files."""
+        try:
+            st = os.lstat(CONFIG)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                raise OSError(errno.ELOOP, "refusing to follow symlink for go2rtc.yaml")
+            if stat.S_ISDIR(st.st_mode):
+                raise IsADirectoryError(errno.EISDIR, "go2rtc.yaml is a directory")
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(errno.EINVAL, "go2rtc.yaml is not a regular file")
+        flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                 | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            fd = os.open(CONFIG, flags, 0o600)
+        except PermissionError:
+            # Handle a pre-existing read-only (e.g. 0400) regular file: re-verify with lstat before chmod.
+            st2 = os.lstat(CONFIG)
+            if stat.S_ISLNK(st2.st_mode):
+                raise OSError(errno.ELOOP, "refusing to follow symlink for go2rtc.yaml")
+            if not stat.S_ISREG(st2.st_mode):
+                raise
+            CONFIG.chmod(0o600)
+            fd = os.open(CONFIG, flags, 0o600)
+        try:
+            fst = os.fstat(fd)
+            if stat.S_ISDIR(fst.st_mode):
+                raise IsADirectoryError(errno.EISDIR, "go2rtc.yaml is a directory")
+            if not stat.S_ISREG(fst.st_mode):
+                raise OSError(errno.EINVAL, "go2rtc.yaml is not a regular file")
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+            f = os.fdopen(fd, "w")
+        except BaseException:
+            os.close(fd)
+            raise
+        with f:
+            f.write(text)
+
     def _spawn(self):
         DATA.mkdir(exist_ok=True)
-        CONFIG.write_text(render_config(self.get_settings()))
-        CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
+        if appsecret.enabled():
+            self._write_config_private(render_config(self.get_settings()))
+        else:
+            CONFIG.write_text(render_config(self.get_settings()))
+            CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
         rotate_log(DATA / "go2rtc.log")
         with open(DATA / "go2rtc.log", "ab") as log:   # the child keeps its own copy of the fd
             self.proc = subprocess.Popen([str(BIN), "-config", str(CONFIG)], stdout=log, stderr=subprocess.STDOUT)

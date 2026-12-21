@@ -35,6 +35,7 @@ and its partial files removed.
 Not implemented yet: package "original DVR file" (option 3, ISAPI native passthrough) — deferred, not stubbed.
 """
 import datetime
+import errno
 import fractions
 import hashlib
 import json
@@ -42,6 +43,7 @@ import os
 import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -51,6 +53,7 @@ from pathlib import Path
 
 import av
 
+import appsecret
 import binpath
 import coverage
 import db
@@ -107,6 +110,58 @@ def _sweep_old_jobs():
 def _signing_key():
     from Crypto.PublicKey import ECC
     DATA.mkdir(exist_ok=True)
+    if appsecret.enabled():
+        ro_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(KEY_FILE, ro_flags)
+        except FileNotFoundError:
+            fd = None
+        if fd is not None:
+            try:
+                st = os.fstat(fd)
+                if stat.S_ISDIR(st.st_mode):
+                    raise IsADirectoryError(errno.EISDIR, "export_signing_key.pem is a directory")
+                if not stat.S_ISREG(st.st_mode):
+                    raise OSError(errno.EINVAL, "export_signing_key.pem is not a regular file")
+                if st.st_mode & 0o077:
+                    try:   # repair a key left wider than owner-only; the bytes are never touched
+                        os.fchmod(fd, 0o600)
+                    except OSError:
+                        pass
+                f = os.fdopen(fd, "r")
+            except BaseException:
+                os.close(fd)
+                raise
+            with f:
+                return ECC.import_key(f.read())
+        key = ECC.generate(curve="Ed25519")
+        # Created 0600 by os.open with O_EXCL so the private key is never briefly group/world-readable
+        # under a loose umask, and never leaves a 0-byte or partial file behind if writing fails.
+        wr_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(KEY_FILE, wr_flags, 0o600)
+        try:
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+            f = os.fdopen(fd, "w")
+        except BaseException:
+            os.close(fd)
+            try:
+                KEY_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        try:
+            with f:
+                f.write(key.export_key(format="PEM"))
+        except BaseException:
+            try:
+                KEY_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return key
     if KEY_FILE.exists():
         return ECC.import_key(KEY_FILE.read_text())
     key = ECC.generate(curve="Ed25519")
