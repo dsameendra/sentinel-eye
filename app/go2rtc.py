@@ -95,6 +95,7 @@ rtsp:
   listen: "127.0.0.1:{RTSP_PORT}"
 webrtc:
   listen: "{WEBRTC_HOST}:{WEBRTC_PORT}"
+  ice_servers: []
 log:
   level: info
 """
