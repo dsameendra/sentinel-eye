@@ -180,7 +180,9 @@ jobs:
 
       - name: Swift package tests (SentinelCore)
         if: hashFiles('mac/SentinelCore/Package.swift') != ''
-        run: swift test --package-path mac/SentinelCore
+        # The playback tests start tools/mac_playback_fixture.py (the real backend), so they need the Python that has
+        # the dependencies installed above, not /usr/bin/python3.
+        run: SENTINEL_PYTHON="$(command -v python)" swift test --package-path mac/SentinelCore --force-resolved-versions
 
       - name: macOS integration tests (tools/mac_it_*.py)
         if: hashFiles('tools/mac_it_*.py') != ''
