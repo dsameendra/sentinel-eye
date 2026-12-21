@@ -177,54 +177,60 @@ struct BackendEnvironmentTests {
     }
 
     @Test("polluted parent environment never leaks into BackendEnvironment.make")
-    func pollutedParentEnvDoesNotLeak() {
-        let polluted: [String: String] = [
-            "SENTINEL_ADMIN_PASSWORD": "should-not-leak-password",
-            "SENTINEL_HWACCEL": "cpu",
-            "PYTHONPATH": "/tmp/evil-pythonpath",
-            "PYTHONHOME": "/tmp/evil-pythonhome",
-            "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib",
-            "DVR_PASS": "should-not-leak-dvr-pass",
-            "TZ": "Mars/Olympus_Mons",
-            "SENTINEL_DATA_DIR": "/tmp/wrong-docker-data-dir",
-            "SENTINEL_PORT": "9999",
-            "SENTINEL_API_PORT": "1984",
-            "SENTINEL_RTSP_PORT": "8554",
+    func pollutedParentEnvDoesNotLeak() throws {
+        // Do not call setenv/unsetenv in the shared Swift Testing process:
+        // mutating process environment variables (including PATH, PYTHONHOME,
+        // PYTHONPATH, DYLD_INSERT_LIBRARIES, and SENTINEL_ADMIN_PASSWORD) races
+        // with parallel suites that spawn Python subprocesses.
+        let forbiddenKeys = [
+            "SENTINEL_ADMIN_PASSWORD",
+            "SENTINEL_HWACCEL",
+            "SENTINEL_HWACCEL_RESOLVED",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "DYLD_INSERT_LIBRARIES",
+            "DVR_PASS",
+            "HIKRELAY_FFLOG",
+            "TZ",
+            "SENTINEL_DATA_DIR",
+            "SENTINEL_PORT",
+            "SENTINEL_API_PORT",
+            "SENTINEL_RTSP_PORT",
         ]
-
-        let savedPath = getenv("PATH").map { String(cString: $0) }
-        var saved: [String: String?] = [:]
-        for (key, value) in polluted {
-            saved[key] = getenv(key).map { String(cString: $0) }
-            setenv(key, value, 1)
-        }
-        setenv("PATH", "/usr/bin:/opt/homebrew/bin", 1)
-
-        defer {
-            for (key, original) in saved {
-                if let original {
-                    setenv(key, original, 1)
-                } else {
-                    unsetenv(key)
-                }
-            }
-            if let savedPath {
-                setenv("PATH", savedPath, 1)
-            } else {
-                unsetenv("PATH")
-            }
-        }
 
         let config = Self.sampleConfig()
         let env = BackendEnvironment.make(config)
 
         #expect(Set(env.keys) == Self.expectedAllowList)
-        for key in polluted.keys {
+        for key in forbiddenKeys {
             #expect(env[key] == nil, "Expected \(key) not to leak")
         }
         #expect(env["PATH"] == config.bundleResourcesBinPath)
-        #expect(!(env["PATH"] ?? "").contains("/opt/homebrew/bin"))
+        #expect(env["PATH"] != ProcessInfo.processInfo.environment["PATH"])
         #expect(!(env["PATH"] ?? "").contains(":"))
+
+        // Prove mathematically that BackendEnvironment.swift never reads the
+        // parent process environment. Use whole-word matching so prose words
+        // like "environment" in doc comments do not false-positive.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // SentinelCoreTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // SentinelCore
+            .deletingLastPathComponent() // mac
+            .deletingLastPathComponent() // repo root
+        let sourceURL = repoRoot.appendingPathComponent(
+            "mac/SentinelCore/Sources/SentinelCore/Backend/BackendEnvironment.swift"
+        )
+        let source = try String(contentsOf: sourceURL, encoding: .utf8)
+        let range = NSRange(source.startIndex..., in: source)
+        let pattern = try NSRegularExpression(pattern: #"\b(ProcessInfo|getenv|environ)\b"#)
+        let matches = pattern.matches(in: source, range: range).compactMap { match in
+            Range(match.range, in: source).map { String(source[$0]) }
+        }
+        #expect(
+            matches.isEmpty,
+            "BackendEnvironment.swift must not reference parent env APIs, found: \(matches)"
+        )
     }
 
     @Test("preserves spaces in SENTINEL_DATA verbatim (AC-019)")
