@@ -285,7 +285,9 @@ the browser itself refuses a CDN, a remote font or a request to another host.
   macOS; native Linux (x86_64/arm64) is supported by `run.sh` but hasn't been verified yet.
 - **Optional:** `SENTINEL_FFMPEG` / `SENTINEL_FFPROBE` (absolute paths) make the backend use those binaries instead
   of `ffmpeg` / `ffprobe` from `PATH`, and point go2rtc at the same ffmpeg. Unset (the default) changes nothing.
-  A set value that is not an absolute path to an executable stops the backend at startup. The macOS app uses this
+  A set value that is not an absolute path to an executable stops the backend at startup.
+  `SENTINEL_GO2RTC` (same rules) picks the go2rtc binary instead of `bin/go2rtc`, and `SENTINEL_WEBRTC_BIND` (an IPv4
+  address such as `127.0.0.1`) binds go2rtc's WebRTC listener to it instead of every interface; unset changes nothing. The macOS app uses this
   to run its bundled copies. Set both variables together; the paths must not contain whitespace.
 - **Optional:** `SENTINEL_VERSION` (1-64 characters of `A-Za-z0-9._+-`) is the app version written into export
   manifests, and stops the backend running `git`. Unset (the default) keeps today's `git describe`; with no `.git`
@@ -644,6 +646,9 @@ clock calibration.
 `SENTINEL_APP_SECRET` is set by the native Sentinel Eye for macOS app when it starts the backend. The backend
 (`app/appsecret.py`) reads it once at start-up, removes it from the environment so child processes never see it,
 and derives the go2rtc credentials from it. It is never logged. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed). `run.sh` and Docker never set it, so for them nothing changes.
+
+`GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`. From U-98 the proof (label `sentinel-eye/app-hello/v2`) is bound to the connection: it covers this connection's server and client IP and port as the backend sees them, so a relay between app and backend cannot forge one the app accepts. The route also answers `400` for any proxy header (`Forwarded`, `X-Forwarded-*`, `Via`, ...) or a missing endpoint (ports are 1-65535; port 0 is refused). The Mac bundle starts the backend with `mac/SentinelEye/Resources/serve.py` (explicit `--bind` sockets, never `0.0.0.0`, `proxy_headers=False`); `run.sh` and Docker keep the uvicorn CLI unchanged.
+With the secret set, `app/go2rtc.py` wraps an `exec:` path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes, because go2rtc splits the source on whitespace and the app's data dir is under `Application Support`. A path containing `"`, a newline, `#`, `{` or `}`, or that is not valid UTF-8, cannot be passed (go2rtc cuts sources at `#` and `{output}` is its template): that channel's streams are left out and nothing logs the path. With the secret unset the strings are unchanged.
 
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
 

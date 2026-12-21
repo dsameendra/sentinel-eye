@@ -1,0 +1,67 @@
+{
+ "_note": "measured by tools/mac_it_go2rtc_listeners.py on go2rtc 1.9.14 darwin/arm64; fields: process, protocol, address, port role. rig_wildcard_webrtc was measured with SENTINEL_WEBRTC_BIND=0.0.0.0 on the rig (uvicorn stays on loopback); the app's real LAN-on set is defined by AC-110 and is not in this file.",
+ "lan_off": [
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "api"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "rtsp"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "webrtc"
+  ],
+  [
+   "go2rtc",
+   "udp",
+   "127.0.0.1",
+   "webrtc"
+  ],
+  [
+   "uvicorn",
+   "tcp",
+   "127.0.0.1",
+   "app"
+  ]
+ ],
+ "rig_wildcard_webrtc": [
+  [
+   "go2rtc",
+   "tcp",
+   "*",
+   "webrtc"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "api"
+  ],
+  [
+   "go2rtc",
+   "tcp",
+   "127.0.0.1",
+   "rtsp"
+  ],
+  [
+   "go2rtc",
+   "udp",
+   "*",
+   "webrtc"
+  ],
+  [
+   "uvicorn",
+   "tcp",
+   "127.0.0.1",
+   "app"
+  ]
+ ]
+}

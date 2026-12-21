@@ -1,8 +1,12 @@
 {
-  "description": "Shared by tools/test_app_hello.py (Python oracle) and the Swift HelloProof tests. proof = base64url (no padding, first 43 chars) of HMAC-SHA256(key = ASCII bytes of the secret string, NOT base64-decoded; msg = label 0x00 nonceBytes 0x00 purposeASCII). nonce is base64url without padding of exactly 32 bytes. Secrets are published test values, not real ones.",
+  "description": "Shared by tools/test_app_hello.py, tools/test_hello_v2.py (Python oracle) and the Swift HelloProof tests. v2 (D-18 rev 2, U-98): proof = base64url (no padding, first 43 chars) of HMAC-SHA256(key = ASCII bytes of the secret string, NOT base64-decoded; msg = label NUL nonceBytes NUL purposeASCII NUL serverHost NUL serverPort NUL clientHost NUL clientPort). nonceBytes is the base64url-DECODED 32 bytes of nonce (not the 43 ASCII characters). server/client are the connection endpoints as the backend sees them (scope server, scope client). Hosts are normalised before hashing: IP literals only, lowercase, no brackets, zone id stripped, IPv4 dotted without leading zeros, IPv6 RFC 5952 compressed, IPv4-mapped IPv6 converted to IPv4; ports decimal ASCII. 'fields' is the normalised [serverHost, serverPort, clientHost, clientPort] actually hashed. Secrets are published test values, not real ones.",
+  "version": 2,
   "algorithm": "HMAC-SHA256",
   "key_encoding": "ascii bytes of the secret string",
-  "label": "sentinel-eye/app-hello/v1",
+  "label": "sentinel-eye/app-hello/v2",
+  "withdrawn_labels": [
+    "sentinel-eye/app-hello/v1"
+  ],
   "output_encoding": "base64url, no padding, first 43 characters",
   "nonce_length_bytes": 32,
   "purposes": [
@@ -11,39 +15,397 @@
   ],
   "vectors": [
     {
-      "name": "v1-bytes-0-31",
+      "name": "ipv4-loopback-http",
       "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
       "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
       "purpose": "http",
-      "proof": "tYJe45yN2K2NJLqkikd-QN_mmL5qItaMWnKIttF8yEE"
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 54321
+      },
+      "fields": [
+        "127.0.0.1",
+        "18007",
+        "127.0.0.1",
+        "54321"
+      ],
+      "proof": "FUs327lFjOcy4olLDAKNZY-noXI2SFBy3u1eO7kyXnY"
     },
     {
-      "name": "v1-bytes-0-31",
+      "name": "ipv4-loopback-ws",
       "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
       "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
       "purpose": "ws",
-      "proof": "cOaKgUBmzZVMiwcwCJNX79sKxMGj8wkWFsiVWUz1Fpk"
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 54321
+      },
+      "fields": [
+        "127.0.0.1",
+        "18007",
+        "127.0.0.1",
+        "54321"
+      ],
+      "proof": "yo_48sZ9ALtNw9XhvdfIiYoN775xiPkePmO6GZ5SYkk"
     },
     {
-      "name": "v1-all-ff",
+      "name": "ipv4-lan",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "http",
+      "server": {
+        "host": "192.168.1.20",
+        "port": 18007
+      },
+      "client": {
+        "host": "192.168.1.20",
+        "port": 49152
+      },
+      "fields": [
+        "192.168.1.20",
+        "18007",
+        "192.168.1.20",
+        "49152"
+      ],
+      "proof": "CcWsu5mZcfUh70UUQkbR7ZIuanZr7CAQtQaU_JH2nxE"
+    },
+    {
+      "name": "ipv4-lan-other-client",
       "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
       "nonce": "__________________________________________8",
       "purpose": "http",
-      "proof": "Z92qwL4gw_cc2pWgCet2DGdOqs_vNlLvNW_aU9WuRQE"
+      "server": {
+        "host": "192.168.1.20",
+        "port": 18007
+      },
+      "client": {
+        "host": "192.168.1.77",
+        "port": 61000
+      },
+      "fields": [
+        "192.168.1.20",
+        "18007",
+        "192.168.1.77",
+        "61000"
+      ],
+      "proof": "Bv4qBrMp_OmpOikbhHta-MKUfrmzxnGK_EkGZRY7x8s"
     },
     {
-      "name": "v1-all-zero",
+      "name": "ipv6-loopback",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "http",
+      "server": {
+        "host": "::1",
+        "port": 18007
+      },
+      "client": {
+        "host": "::1",
+        "port": 54321
+      },
+      "fields": [
+        "::1",
+        "18007",
+        "::1",
+        "54321"
+      ],
+      "proof": "JQtKGCr0vcTS8-ij1JUThlVEmshYljtGgj9CGy-e_bM"
+    },
+    {
+      "name": "ipv6-compressed-from-expanded",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "ws",
+      "server": {
+        "host": "2001:0db8:0000:0000:0000:0000:0000:0001",
+        "port": 8007
+      },
+      "client": {
+        "host": "2001:DB8::2",
+        "port": 40000
+      },
+      "fields": [
+        "2001:db8::1",
+        "8007",
+        "2001:db8::2",
+        "40000"
+      ],
+      "proof": "DCMhEKjBW2RT0N9tWKnIw4pQ2G32mT98f6kzmBzvmpg"
+    },
+    {
+      "name": "ipv6-zone-stripped",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "http",
+      "server": {
+        "host": "fe80::2%en0",
+        "port": 18007
+      },
+      "client": {
+        "host": "fe80::1%en0",
+        "port": 54321
+      },
+      "fields": [
+        "fe80::2",
+        "18007",
+        "fe80::1",
+        "54321"
+      ],
+      "proof": "JhNCff_aYb34gHskOpjquOdmWZ94ZuHwCKOuh2lHpGw"
+    },
+    {
+      "name": "ipv6-uppercase-lowercased",
       "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
       "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      "purpose": "ws",
-      "proof": "REEW4G6vztiJBtMXqztKYoPe55JFnKgl5b1B5tBW67o"
+      "purpose": "http",
+      "server": {
+        "host": "FE80::ABCD",
+        "port": 18007
+      },
+      "client": {
+        "host": "FE80::ABCE",
+        "port": 54321
+      },
+      "fields": [
+        "fe80::abcd",
+        "18007",
+        "fe80::abce",
+        "54321"
+      ],
+      "proof": "obTh84IhrAc4yas1hxs2iq8fzdCIadwlxHSN5D4D-Ko"
     },
     {
-      "name": "v1-dash-underscore",
+      "name": "ipv4-mapped-equals-ipv4",
       "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
-      "nonce": "-_---_---_---_---_---_---_---_---_---_----8",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
       "purpose": "http",
-      "proof": "dlE7lgaN0aJGv6jSF_bklCYBc3itQCLEw4xWevSVOrA"
+      "server": {
+        "host": "::ffff:127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "::ffff:127.0.0.1",
+        "port": 54321
+      },
+      "fields": [
+        "127.0.0.1",
+        "18007",
+        "127.0.0.1",
+        "54321"
+      ],
+      "proof": "FUs327lFjOcy4olLDAKNZY-noXI2SFBy3u1eO7kyXnY"
+    },
+    {
+      "name": "ipv4-mapped-hex-form",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "http",
+      "server": {
+        "host": "::ffff:7f00:1",
+        "port": 18007
+      },
+      "client": {
+        "host": "::ffff:7f00:1",
+        "port": 54321
+      },
+      "fields": [
+        "127.0.0.1",
+        "18007",
+        "127.0.0.1",
+        "54321"
+      ],
+      "proof": "FUs327lFjOcy4olLDAKNZY-noXI2SFBy3u1eO7kyXnY"
+    },
+    {
+      "name": "ipv4-mapped-mixed",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "purpose": "ws",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "::FFFF:127.0.0.1",
+        "port": 54321
+      },
+      "fields": [
+        "127.0.0.1",
+        "18007",
+        "127.0.0.1",
+        "54321"
+      ],
+      "proof": "yo_48sZ9ALtNw9XhvdfIiYoN775xiPkePmO6GZ5SYkk"
+    },
+    {
+      "name": "ports-1-and-65535",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "__________________________________________8",
+      "purpose": "ws",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 1
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 65535
+      },
+      "fields": [
+        "127.0.0.1",
+        "1",
+        "127.0.0.1",
+        "65535"
+      ],
+      "proof": "6aOCE328HfE7KXgiRjgSAU3mEfxIqXudW0t8URAbSzc"
+    },
+    {
+      "name": "ports-65535-and-1",
+      "secret": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "purpose": "http",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 65535
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 1
+      },
+      "fields": [
+        "127.0.0.1",
+        "65535",
+        "127.0.0.1",
+        "1"
+      ],
+      "proof": "ccciHuucMc3RJwoi-5GgOEZxf1lM_b0RU8oXtoTMn58"
+    }
+  ],
+  "rejects": [
+    {
+      "name": "hostname-server",
+      "server": {
+        "host": "localhost",
+        "port": 18007
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 54321
+      }
+    },
+    {
+      "name": "hostname-client",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "localhost",
+        "port": 54321
+      }
+    },
+    {
+      "name": "ipv4-leading-zeros",
+      "server": {
+        "host": "127.000.000.001",
+        "port": 18007
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 54321
+      }
+    },
+    {
+      "name": "empty-server-host",
+      "server": {
+        "host": "",
+        "port": 18007
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 54321
+      }
+    },
+    {
+      "name": "empty-client-host",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "",
+        "port": 54321
+      }
+    },
+    {
+      "name": "bracketed-ipv6",
+      "server": {
+        "host": "[::1]",
+        "port": 18007
+      },
+      "client": {
+        "host": "::1",
+        "port": 54321
+      }
+    },
+    {
+      "name": "missing-client",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": null
+    },
+    {
+      "name": "missing-server",
+      "server": null,
+      "client": {
+        "host": "127.0.0.1",
+        "port": 54321
+      }
+    },
+    {
+      "name": "port-leading-zero",
+      "server": {
+        "host": "127.0.0.1",
+        "port": "08007"
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": 54321
+      },
+      "client_side_only": true
+    },
+    {
+      "name": "port-plus-sign",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": "+54321"
+      },
+      "client_side_only": true
+    },
+    {
+      "name": "port-minus-sign",
+      "server": {
+        "host": "127.0.0.1",
+        "port": 18007
+      },
+      "client": {
+        "host": "127.0.0.1",
+        "port": "-1"
+      },
+      "client_side_only": true
     }
   ]
 }
