@@ -731,6 +731,7 @@ the recorder's UTC offset, the keyframe pre-roll before the requested start, `ti
 and a plain-language accuracy statement (2.4); top level the app version, the recorder's model/serial/firmware
 when it answers, and the signing key's fingerprint (SHA-256 of the raw public key). `verify.html` shows the
 fingerprint and asks the recipient to compare it with "Evidence signing key" in the exporting install's Settings
+(first-time key creation is serialized via `fcntl.flock` on the `data/` directory fd so concurrent callers agree on one key, and a truncated or unparseable key is left untouched).
 (Status for admins, This device for operators). H.264 recordings export, play and thumbnail like H.265 ones. Clips are muxed as frames arrive (memory
 stays flat) and stored uncompressed in the zip. A queued or running export can be cancelled
 (`DELETE /api/export/{id}`), which releases its recorder session and removes its partial files. Exports run one at a

@@ -133,7 +133,7 @@ involved.
   browser with nothing installed and no server involved. Bookmarks on the exported cameras inside the range
   are included in the signed manifest and shown by `verify.html`. Older (version 1) packages still verify.
 - **Signing key fingerprint**: Settings → Status (admins) or Settings → This device (operators) shows this
-  installation's key fingerprint under "Evidence signing key"; `verify.html` shows the fingerprint of the key that signed a package. A recipient should
+  installation's key fingerprint under "Evidence signing key"; `verify.html` shows the fingerprint of the key that signed a package. First-time key creation is serialized with a directory lock so concurrent processes never generate conflicting keys, and an unparseable existing key is never overwritten. A recipient should
   compare the two — a valid signature only proves the files match the key that signed them.
 - **Cancel**: a running export (or the rest of a batch) can be cancelled; its partial files are removed.
 - **Exports panel**: exports run one at a time, in the order they were requested, on the server — so a long
