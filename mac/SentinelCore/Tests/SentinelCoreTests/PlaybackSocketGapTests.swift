@@ -35,8 +35,9 @@ final class StubProcess: @unchecked Sendable {
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
-        out.fileHandleForReading.readabilityHandler = { [unowned self] h in
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
+            guard let self else { h.readabilityHandler = nil; return }
             if d.isEmpty { h.readabilityHandler = nil; self.ready.signal(); return }
             self.consume(d)
         }
