@@ -40,6 +40,7 @@ rtsp:
   listen: "127.0.0.1:{port_rtsp}"
 webrtc:
   listen: "{listen}"
+  ice_servers: []
 log:
   level: info
 
@@ -85,7 +86,7 @@ def main():
         if res:
             check(f"{label}: render_config is today's, listen \":8555\"", res["config"] == golden(":8555"))
             check(f"{label}: BASE_CONFIG webrtc block is exactly today's",
-                  'webrtc:\n  listen: ":8555"\nlog:' in res["base"])
+                  'webrtc:\n  listen: ":8555"\n  ice_servers: []\nlog:' in res["base"])
 
     # ---- accepted values
     for label, val, want in (("loopback", "127.0.0.1", "127.0.0.1:8555"), ("all interfaces", "0.0.0.0", "0.0.0.0:8555"),

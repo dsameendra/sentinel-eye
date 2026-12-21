@@ -289,6 +289,7 @@ the browser itself refuses a CDN, a remote font or a request to another host.
   `SENTINEL_GO2RTC` (same rules) picks the go2rtc binary instead of `bin/go2rtc`, and `SENTINEL_WEBRTC_BIND` (an IPv4
   address such as `127.0.0.1`) binds go2rtc's WebRTC listener to it instead of every interface; unset changes nothing. The macOS app uses this
   to run its bundled copies. Set both variables together; the paths must not contain whitespace.
+  The generated go2rtc config sets `webrtc.ice_servers: []` to disable STUN so go2rtc makes no off-LAN requests (H-13 / AC-031).
 - **Optional:** `SENTINEL_VERSION` (1-64 characters of `A-Za-z0-9._+-`) is the app version written into export
   manifests, and stops the backend running `git`. Unset (the default) keeps today's `git describe`; with no `.git`
   directory the version is `unknown`. An invalid value is ignored with a warning.
