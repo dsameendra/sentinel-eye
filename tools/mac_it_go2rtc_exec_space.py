@@ -10,15 +10,20 @@ go2rtc comes from SENTINEL_GO2RTC, else bin/go2rtc in this checkout or the main 
 19011-19013 with a fake "python" script that records its argv. Each render runs in a child interpreter (this file with
 --child) so the secret is read at a fresh import. Scratch dirs only; nothing touches data/ or a recorder.
 """
+import base64
+import http.client
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
 from pathlib import Path
+
+import yaml
 
 PASS = []
 
@@ -85,7 +90,108 @@ def find_go2rtc():
     return None
 
 
-FAKE = '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$FAKE_MARKER"\nexit 1\n'
+FAKE = '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$FAKE_MARKER.$$"\nexit 1\n'
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP/1.1 connection over a local AF_UNIX socket."""
+
+    def __init__(self, sock_path, timeout=1):
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self._sock_path)
+        self.sock = sock
+
+
+def _parse_api(cfg_path):
+    """Return (unix_listen, auth_header, rtsp_port) from rendered go2rtc.yaml."""
+    data = yaml.safe_load(Path(cfg_path).read_text()) or {}
+    api = data.get("api") or {}
+    unix_listen = api.get("unix_listen") or ""
+    user = api.get("username") or ""
+    pw = api.get("password") or ""
+    auth = None
+    if user or pw:
+        token = base64.b64encode(f"{user}:{pw}".encode("utf-8")).decode("ascii")
+        auth = f"Basic {token}"
+    rtsp_listen = (data.get("rtsp") or {}).get("listen") or ""
+    rtsp_port = rtsp_listen.rsplit(":", 1)[-1] if ":" in rtsp_listen else ""
+    return unix_listen, auth, rtsp_port
+
+
+def _api_get(unix_listen, auth, path, timeout=1):
+    headers = {"Authorization": auth} if auth else {}
+    if unix_listen:
+        conn = _UnixHTTPConnection(unix_listen, timeout=timeout)
+        try:
+            conn.request("GET", path, headers=headers)
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.status >= 400:
+                raise RuntimeError(f"HTTP {resp.status}: {body[:120]!r}")
+            return body
+        finally:
+            conn.close()
+    req = urllib.request.Request(f"http://127.0.0.1:{PORTS['SENTINEL_API_PORT']}{path}", headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _trigger_ws_stream(unix_listen, auth, stream_name, timeout=5):
+    """Connect to /api/ws?src=<stream_name> over unix socket and request MSE so go2rtc starts the exec: source."""
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    lines = [
+        f"GET /api/ws?src={stream_name} HTTP/1.1",
+        "Host: localhost",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        f"Sec-WebSocket-Key: {key}",
+        "Sec-WebSocket-Version: 13",
+    ]
+    if auth:
+        lines.append(f"Authorization: {auth}")
+    req = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(unix_listen)
+        sock.sendall(req)
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return
+            buf += chunk
+        # Send one masked text WS frame: {"type":"mse","value":"avc1.640029"}
+        payload = b'{"type":"mse","value":"avc1.640029"}'
+        mask = os.urandom(4)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        frame = bytes([0x81, 0x80 | len(payload)]) + mask + masked
+        sock.sendall(frame)
+        try:
+            sock.recv(1024)
+        except OSError:
+            pass
+    finally:
+        sock.close()
+
+
+def _internal_name(name):
+    prev = os.environ.get("SENTINEL_APP_SECRET")
+    try:
+        os.environ["SENTINEL_APP_SECRET"] = SECRET
+        sys.path.insert(0, str(APP))
+        import appsecret
+        return appsecret.internal_stream_name(name)
+    finally:
+        if prev is None:
+            os.environ.pop("SENTINEL_APP_SECRET", None)
+        else:
+            os.environ["SENTINEL_APP_SECRET"] = prev
 
 
 def e2e(go2rtc_bin, scratch, label, secret, dirname, expect_run):
@@ -103,19 +209,22 @@ def e2e(go2rtc_bin, scratch, label, secret, dirname, expect_run):
     work = base / "cwd"
     work.mkdir()
     marker = base / "marker.txt"
+    want = [str(relay), "stream", "--settings", str(st), "--channel-id", "c1", "--kind", "main", "--out"]
     res, out = run_child("render", {"paths": {"p": [str(fake), str(relay), str(st)]}, "config": str(cfg)}, secret, scratch)
     if res is None:
         check(f"{label}: render the config", False, out[-300:])
         return
+    unix_listen, auth, rtsp_port = _parse_api(cfg)
+    stream_main = _internal_name("c1_main") if secret else "c1_main"
+    expected_rtsp_port = rtsp_port or PORTS["SENTINEL_RTSP_PORT"]
     env = {"PATH": "/usr/bin:/bin", "FAKE_MARKER": str(marker), "HOME": str(base)}
     log = open(base / "go2rtc.log", "wb")
     p = subprocess.Popen([go2rtc_bin, "-config", str(cfg)], stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(work))
     try:
-        api = f"http://127.0.0.1:{PORTS['SENTINEL_API_PORT']}"
         up = False
         for _ in range(60):
             try:
-                urllib.request.urlopen(api + "/api/streams", timeout=1).read()
+                _api_get(unix_listen, auth, "/api/streams", timeout=1)
                 up = True
                 break
             except Exception:   # noqa: BLE001
@@ -124,11 +233,15 @@ def e2e(go2rtc_bin, scratch, label, secret, dirname, expect_run):
         if not up:
             return
         try:   # the request starts the exec: source; it ends in an error because the fake script exits at once
-            urllib.request.urlopen(api + "/api/stream.mp4?src=c1_main", timeout=5).read(10)
+            if unix_listen:
+                _trigger_ws_stream(unix_listen, auth, stream_main, timeout=5)
+            else:
+                urllib.request.urlopen(f"http://127.0.0.1:{PORTS['SENTINEL_API_PORT']}/api/stream.mp4?src={stream_main}",
+                                       timeout=5).read(10)
         except Exception:   # noqa: BLE001
             pass
         for _ in range(60):
-            if marker.exists():
+            if any(m.read_text().split("\n")[:-1][:9] == want for m in base.glob("marker.txt.*")):
                 break
             time.sleep(0.1)
         time.sleep(0.3)
@@ -139,15 +252,16 @@ def e2e(go2rtc_bin, scratch, label, secret, dirname, expect_run):
         except subprocess.TimeoutExpired:
             p.kill()
         log.close()
-    ran = marker.exists()
+    invocations = [m.read_text().split("\n")[:-1] for m in sorted(base.glob("marker.txt.*"))]
+    ran = bool(invocations)
     if expect_run:
         check(f"{label}: the script under the odd path ran", ran, (base / "go2rtc.log").read_text()[-300:])
         if ran:
-            args = marker.read_text().split("\n")[:-1]
-            want = [str(relay), "stream", "--settings", str(st), "--channel-id", "c1", "--kind", "main", "--out"]
+            good = any(args[:9] == want and len(args) == 10
+                       and args[9].startswith(f"rtsp://127.0.0.1:{expected_rtsp_port}/")
+                       for args in invocations)
             check(f"{label}: argv arrives whole (relay, stream, --settings, settings path, ...)",
-                  args[:9] == want and len(args) == 10 and args[9].startswith(f"rtsp://127.0.0.1:{PORTS['SENTINEL_RTSP_PORT']}/"),
-                  args)
+                  good, invocations)
     else:
         check(f"{label}: unquoted spaced path does not run (today's behaviour, unchanged)", not ran)
     inj = [str(x) for x in scratch.rglob("INJ*")]
@@ -173,22 +287,24 @@ def e2e_refused(go2rtc_bin, scratch, label, dirname):
     if res is None:
         check(f"{label}: render the config", False, out[-300:])
         return
+    unix_listen, auth, _rtsp_port = _parse_api(cfg)
     log = open(base / "go2rtc.log", "wb")
     p = subprocess.Popen([go2rtc_bin, "-config", str(cfg)], stdout=log, stderr=subprocess.STDOUT,
                          env={"PATH": "/usr/bin:/bin", "HOME": str(base)}, cwd=str(work))
     try:
-        api = f"http://127.0.0.1:{PORTS['SENTINEL_API_PORT']}"
         body = None
         for _ in range(60):
             try:
-                body = urllib.request.urlopen(api + "/api/streams", timeout=1).read().decode()
+                body = _api_get(unix_listen, auth, "/api/streams", timeout=1).decode()
                 break
             except Exception:   # noqa: BLE001
                 time.sleep(0.1)
         check(f"{label}: go2rtc answers /api/streams", body is not None, (base / "go2rtc.log").read_text()[-300:])
         time.sleep(0.5)
         check(f"{label}: go2rtc is still alive after start", p.poll() is None, (base / "go2rtc.log").read_text()[-300:])
-        check(f"{label}: the refused channel is absent from the streams", body is not None and "c1_" not in body, body)
+        internal_ids = [_internal_name(f"c1_{k}") for k in ("sub", "main", "main_h264")]
+        check(f"{label}: the refused channel is absent from the streams",
+              body is not None and "c1_" not in body and not any(i in body for i in internal_ids), body)
     finally:
         p.terminate()
         try:

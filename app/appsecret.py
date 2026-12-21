@@ -49,6 +49,7 @@ _MIN_LEN = 32  # a 32-byte random secret is 43 base64url chars; below 32 chars i
 _USER = "sentinel"
 _API_LABEL = "sentinel-eye/go2rtc-api/v1"
 _RTSP_LABEL = "sentinel-eye/go2rtc-rtsp/v1"
+_STREAM_LABEL = b"sentinel-eye/go2rtc-stream/v1"
 # D-18 hello (rev 2, U-98): a longer, different label than the go2rtc ones, then NUL-separated nonce bytes, purpose and the
 # connection's endpoints. v1 (no endpoints) is withdrawn and never validates.
 _HELLO_LABEL = b"sentinel-eye/app-hello/v2"
@@ -134,6 +135,18 @@ def go2rtc_credentials():
     if _KEY is None:
         raise RuntimeError("no app secret is set")
     return Go2rtcCredentials(_USER, _derive(_API_LABEL), _USER, _derive(_RTSP_LABEL))
+
+
+def internal_stream_name(public_name: str) -> str:
+    """Derive the opaque internal go2rtc stream name for a public stream name (SEC-b item 5, AC-012/035).
+
+    Returns 32 lowercase hex characters of HMAC-SHA256(secret, label NUL public_name).
+    Raises RuntimeError when no app secret is set.
+    """
+    if not enabled():
+        raise RuntimeError("app secret is not enabled")
+    digest = hmac.new(_KEY, _STREAM_LABEL + b"\x00" + public_name.encode("utf-8"), hashlib.sha256).hexdigest()
+    return digest[:32]
 
 
 def _norm_host(host):
