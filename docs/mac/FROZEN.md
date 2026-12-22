@@ -65,6 +65,7 @@ change logged here.
 | U-70 | `mac/u70-bundle-build` | `docs/mac/frozen/U-70.md` | frozen (fails until productised `mac/build/` scripts and expanded `pins.env` land) |
 | U-39 | `mac/u39-playback-panes` | `docs/mac/frozen/U-39.md` | frozen (fails to compile until `PaneStore`, `PaneStoreRegistry`, `DisplayLinkScheduler` land) |
 | U-25 | `mac/u25-instance-safety` | `docs/mac/frozen/U-25.md` | frozen (fails to compile until `DataDirLock`, `OrphanSweeper`, `ForeignProbeClassifier`, `InstanceGuardPolicy`, `InstanceGuardStateMachine`, `PortInUseParser` land) |
+| U-65 | `mac/u65-login-item` | `docs/mac/frozen/U-65.md` | frozen (fails to compile until `LoginItemStatus`, `LoginItemServiceProtocol`, `LoginItemController`, `LastWindowClosedAction`, `TerminationPolicy` land) |
 
 Hash files present in `macapp` when this section was written (2026-12-18 listing of `docs/mac/frozen/`): U-01, U-02, U-04, U-05, U-06, U-10, U-11, U-12, U-13, U-19, U-20, U-91, U-97, U-99; U-08 and U-98 have their own files per the rows above. Rows other than U-05 are the `origin/macapp` rows unchanged; where they say "open" or "no hash file yet" the later orchestrator report is that U-02 (#23), U-05 (#32) and U-99 (#33) are merged (STATUS).
 
