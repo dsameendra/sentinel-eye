@@ -404,8 +404,9 @@ The `/ws` live-view proxy never passes a browser's text to go2rtc as received. O
 `mse`, `webrtc/offer` and `webrtc/candidate` messages, checks their shape (a malformed one closes the socket) and
 rewrites them. It removes the address candidates from an offer, and forwards a candidate only if it names the
 browser's own address or a `.local` name (only a `.local` name when the request carries
-`X-Forwarded-For`, for example through a reverse proxy), so a signed-in viewer can't make go2rtc send traffic to an address of
-their choosing. The web player needs nothing changed. The same rule applies in Docker.
+`X-Forwarded-For`, for example through a reverse proxy). So a signed-in viewer can't name an arbitrary IP address for
+go2rtc to contact; a `.local` name is still looked up on your network, so it can lead to a device there that answers
+to it. The web player needs nothing changed. The same rule applies in Docker.
 
 ### GPU acceleration
 
@@ -492,7 +493,8 @@ password changed later.
 
 The server enforces this on every request and WebSocket; the interface just hides what you can't use. A
 viewer's or operator's copy of the settings doesn't include the recorder's address or login, and the channel
-stream path overrides are blank (they can carry a token).
+stream path overrides are blank (they can carry a token). Their error messages leave out what only an admin should
+see (recorder address, login, stream paths): they get one of the app's own messages or a general one.
 
 - **Two-factor authentication:** each person can turn it on from the account menu (any authenticator app),
   with ten single-use recovery codes. **Require two-factor for admins** makes it mandatory for them.

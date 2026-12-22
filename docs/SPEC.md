@@ -873,7 +873,8 @@ The `/ws` proxy in `app/server.py` never forwards a client's raw text to go2rtc,
 string `value`, with no other or duplicate key in any case; anything else closes the socket with `1008`, and so does
 one over 64 KiB. Only `mse`, `webrtc/offer` and `webrtc/candidate` are forwarded, re-serialised; other types and
 binary frames are dropped and the socket stays open. Offers lose every `a=candidate` line. A candidate is forwarded
-only if it is a UDP `typ host` one for the socket's peer IP (never loopback) or a `.local` name, optionally followed
+only if it is a UDP `typ host` one for the socket's peer IP (never loopback) or a `.local` name (which go2rtc still
+resolves on the LAN), optionally followed
 by the `generation`, `ufrag`, `network-id` or `network-cost` attributes browsers add. No forwarded address is used: uvicorn's defaults
 (`run.sh`, Docker) take a loopback peer's address from `X-Forwarded-For`, so when that header is present only
 `.local` candidates are forwarded. Docker needs no mode switch: the rule is the same there, where the peer may be the bridge gateway and
@@ -885,6 +886,13 @@ a phone sends a `.local` name. With the secret set and LAN access off, only `mse
 `configured` for the connection, and returns each channel's `sub_path`, `main_path` and `playback_path` as `""`,
 because a free-form path can carry a token (`docs/mac/PARITY.md` B-009). Admins, including a no-accounts install, get
 the saved values. Only the response is changed, never the stored settings.
+
+Error text from the recorder side can name the same things, so `app/server.py` hides it from non-admins on every
+surface that carries it: `error` frames on `/ws` (a leading `mse:` / `webrtc/offer:` stays, because the web player
+matches it, as does "codecs not matched"), `error` on `/api/playback/ws`, the thumbnail `503` and an export job's
+`error`. A message reaches them only when the whole of it is one of the app's own sentences (recorder lockout, too
+many cameras at this speed, all playback sessions busy, and the fixed thumbnail and export reasons; `_SAFE_ERRORS`).
+A new sentence is hidden until it is added there. Admins, and an install with sign-in off, see errors as before.
 
 ## API docs closed
 
