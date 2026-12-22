@@ -193,13 +193,11 @@ def stream_names(channel_id: str) -> dict:
 
 
 def _exec_arg(path) -> str:
-    """H-4: go2rtc splits an `exec:` source on whitespace (shell-style, no shell), so the macOS app's data dir
-    (`Application Support`) breaks the string. Only with the app secret set: wrap a path containing whitespace in
-    double quotes, verbatim (the splitter has no escapes worth relying on). A `"` or newline cannot be quoted, so
-    refuse; the message names no path. Unset, the string is byte for byte what it always was."""
+    """H-4: go2rtc splits an `exec:` source on whitespace (shell-style, no shell), so a path such as the macOS app's
+    data dir (`Application Support`) breaks the string. Wrap a path containing whitespace in double quotes, verbatim
+    (the splitter has no escapes worth relying on); a space-free path is returned as it is. A `"` or newline cannot be
+    quoted, so refuse; the message names no path."""
     p = str(path)
-    if not appsecret.enabled():
-        return p
     # go2rtc cuts sources at `#` and panics on the unbalanced quote; `{output}` is a go2rtc template
     try:
         p.encode("utf-8")
