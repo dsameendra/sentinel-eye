@@ -153,9 +153,7 @@ private final class FakeHelloTransport: LoopbackTransport, @unchecked Sendable {
     }
 
     func start() async throws {
-        lock.lock()
-        _state = .ready
-        lock.unlock()
+        lock.withLock { _state = .ready }
     }
 
     func send(_ data: Data) async throws {
@@ -196,9 +194,7 @@ private final class FakeHelloTransport: LoopbackTransport, @unchecked Sendable {
     }
 
     func close() async {
-        lock.lock()
-        _state = .cancelled
-        lock.unlock()
+        lock.withLock { _state = .cancelled }
     }
 }
 
@@ -390,7 +386,7 @@ struct MSEClientTests {
 
     @Test("relay with mismatched endpoint fails hello and emits .failed without opening session (AC-026)")
     func relayRefusedBeforeSessionOpen() async {
-        var openerCalled = false
+        let openerCalls = CounterBox()
         let conn = VerifiedConnection(
             port: 18997,
             secret: Self.testSecret,
@@ -411,7 +407,7 @@ struct MSEClientTests {
             config: MSEClientConfig(streamName: "t1_sub"),
             opener: { c, _, _ in
                 _ = try await c.verifyForRequest(purpose: .ws)
-                openerCalled = true
+                await openerCalls.recordNonce("opened")
                 return FakeMSESession(incoming: [])
             }
         )
@@ -424,6 +420,7 @@ struct MSEClientTests {
         }
 
         #expect(sawFailed)
-        #expect(!openerCalled)
+        let opened = await openerCalls.count
+        #expect(opened == 0)
     }
 }
