@@ -29,11 +29,27 @@ const desktopFullscreenDock = () => matchMedia('(hover: hover) and (pointer: fin
   && !document.documentElement.classList.contains('ios-pwa')
   && !document.documentElement.classList.contains('apple-touch-device');
 
+// A viewer may not change the shared layout, camera order or quality (PUT /api/display needs an operator), so what
+// they pick is kept in this browser and laid over the shared settings.
+const VIEWER_DISPLAY_KEY = 'sentinel-eye-viewer-display';
+function loadViewerDisplay() {
+  const own = {};
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEWER_DISPLAY_KEY)) || {};
+    if (layoutIds.includes(v.layout)) own.layout = v.layout;
+    if (['auto', 'sub', 'main'].includes(v.quality)) own.quality = v.quality;
+    if (Array.isArray(v.order)) own.order = v.order;
+  } catch { /* private mode, or not ours */ }
+  return own;
+}
+
 export class LiveView {
   /** @param ctx { settings(): current settings, saveDisplay(display): Promise, go(hash) } */
   constructor(root, ctx) {
     this.root = root;
     this.ctx = ctx;
+    this.viewer = !ctx.can('operator');
+    this.ownDisplay = this.viewer ? loadViewerDisplay() : {};
     this.page = 0;
     this.edit = false;
     this.rotating = true;
@@ -87,7 +103,14 @@ export class LiveView {
   }
 
   get s() { return this.ctx.settings(); }
-  get d() { return this.s.display; }
+  get d() {
+    const shared = this.s.display;
+    if (!this.viewer) return shared;
+    const d = { ...shared, ...this.ownDisplay };
+    // Their order, minus cameras that have gone, plus any added since they arranged it.
+    if (this.ownDisplay.order) d.order = [...new Set([...this.ownDisplay.order.filter((id) => shared.order.includes(id)), ...shared.order])];
+    return d;
+  }
   get channelZeroOn() { return !!this.s.connection.channel_zero; }   // the recorder actually offers it (Settings > Connection)
   // ...and this device is showing it. TV mode starts in Overview (constructor) but its toggle still works —
   // it used to force Overview whenever TV mode was on, leaving the TV's Grid button doing nothing.
@@ -591,12 +614,19 @@ export class LiveView {
   disposeTiles() { this.tiles.forEach((t) => t.dispose()); this.tiles = []; }
 
   // ---------------------------------------------------------------- actions
+  /** Keeps a display change: on the server, or in this browser for a viewer. False if it couldn't be saved. */
+  async _saveDisplay(patch) {
+    if (this.viewer) {
+      Object.assign(this.ownDisplay, patch);
+      try { localStorage.setItem(VIEWER_DISPLAY_KEY, JSON.stringify(this.ownDisplay)); } catch { /* private mode */ }
+      return true;
+    }
+    try { Object.assign(this.s.display, await this.ctx.saveDisplay({ ...this.d, ...patch })); } catch (e) { toast(e.message, 'bad'); return false; }
+    return true;
+  }
+
   async setDisplay(patch, rebuild) {
-    const next = { ...this.d, ...patch };
-    try {
-      const saved = await this.ctx.saveDisplay(next);
-      Object.assign(this.s.display, saved);
-    } catch (e) { toast(e.message, 'bad'); return; }
+    if (!(await this._saveDisplay(patch))) return;
     if ('layout' in patch) this.page = 0;
     this.page = Math.min(this.page, this.pages() - 1);
     this.renderBar();
@@ -648,10 +678,7 @@ export class LiveView {
     const from = order.indexOf(fromId), to = order.indexOf(toId);
     if (from < 0 || to < 0) return;
     order.splice(to, 0, order.splice(from, 1)[0]);
-    try {
-      const saved = await this.ctx.saveDisplay({ ...this.d, order });
-      Object.assign(this.s.display, saved);
-    } catch (e) { toast(e.message, 'bad'); return; }
+    if (!(await this._saveDisplay({ order }))) return;
     this.renderWall();
     if (this.edit) this.tiles.forEach((t) => { t.el.draggable = true; });
   }

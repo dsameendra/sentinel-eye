@@ -293,7 +293,9 @@ feed's speed, so the feed starts as fast as the recorder's budget allows for thi
 four; stepped down at once if the recorder answers 453) and drops to twice the playing speed once comfortably
 ahead. What arrives is kept encoded (~5 KB a frame): up to ~14 s of playing time ahead of `T` — then the recorder's
 feed is paused (RTSP PAUSE, kept alive, resumed with `PLAY npt=now-`: real back-pressure, nothing is ever dropped;
-a consumer that stops reading for 5 s gets its feed paused for it) — and a minute behind it for stepping back. Only
+a consumer that stops reading for 5 s gets its feed paused for it) — and a minute behind it for stepping back (at most 48 MB). The 48 MB limit that pauses the feed counts only the
+bytes ahead of `T`, so footage kept behind it cannot stall high-bitrate panes. A pane whose recording the browser
+cannot decode closes its recorder session and stores nothing more. Only
 a few frames around `T` are decoded at once (6–48 ahead by speed, 12 behind); open `VideoFrame`s stay around 20 a
 pane. All panes in a recording gap: `T` jumps to the first footage after it. A pane whose labels are approximate
 (`anchor`, 2.4) is placed on the clock by those labels — it can be up to a keyframe interval off the others, and its
@@ -698,6 +700,9 @@ their own bookmarks (matched by account id, `author_user_id`) and admins anyone'
 ids were recorded are admin-only; sign-in off allows everything as before. Bookmarks on the exported cameras inside
 an export's range go into its signed manifest (10). Incidents and live sync are not built.
 
+The web app offers only what the server will allow: Events shows Delete bookmark to the author or an admin, and a
+viewer's Live layout, camera order and quality are kept in that browser (they are not sent to `PUT /api/display`).
+
 ---
 
 ## 10. Export — recommended option and the full menu
@@ -807,7 +812,8 @@ declined by you** — this is a local-network, single-operator deployment, so th
 as specified. **Later, accounts and an audit log were added as an opt-in feature that is off by default**
 (`docs/superpowers/specs/2026-09-28-authentication-design.md`, README "Sign-in"): with no accounts the app
 behaves exactly as the single-operator deployment above, and bookmarks/exports keep the "Operator"
-placeholder; once sign-in is on they carry the signed-in user's name. HTTPS stays the job of a reverse
+placeholder; once sign-in is on they carry the signed-in user's name. The web app assumes no role: if it cannot ask
+the server who is signed in when it starts, it shows "Can't reach the server" with a Retry button and opens no view. HTTPS stays the job of a reverse
 proxy in front, and live sync is still not built. **M6's ML-enhancement half is
 now also built, out of the original order** (section 7.8 — Real-ESRGAN + GFPGAN, optional multi-frame
 align/fuse, optional on-demand OCR, launched from a paused Playback frame): every output is watermarked

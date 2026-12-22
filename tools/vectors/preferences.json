@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "unit": "U-67",
+  "ac": "AC-812",
+  "entries": [
+    {
+      "id": "L-004",
+      "key": "bellSeen",
+      "type": "int",
+      "default": null,
+      "scope": "account",
+      "min": 0,
+      "description": "Epoch milliseconds when the bell popover was last opened (lights the unread dot)"
+    },
+    {
+      "id": "L-005",
+      "key": "overviewOn",
+      "type": "bool",
+      "default": false,
+      "scope": "global",
+      "description": "Whether the Overview replaces the camera grid on this device"
+    },
+    {
+      "id": "L-006",
+      "key": "recorderUtcOffsetMinutes",
+      "type": "int",
+      "default": null,
+      "scope": "global",
+      "min": -840,
+      "max": 840,
+      "description": "Last known recorder UTC offset in minutes; absent until fetched, never defaulted"
+    },
+    {
+      "id": "L-006",
+      "key": "recorderUtcOffsetFetchedAt",
+      "type": "double",
+      "default": null,
+      "scope": "global",
+      "min": 0,
+      "description": "Unix epoch seconds when recorderUtcOffsetMinutes was fetched (AC-232 24h expiry)"
+    },
+    {
+      "id": "L-008",
+      "key": "eventsShowThumbnails",
+      "type": "bool",
+      "default": true,
+      "scope": "global",
+      "description": "Show event thumbnails in Events"
+    },
+    {
+      "id": "L-009",
+      "key": "adjustGroupsOpen",
+      "type": "jsonObject",
+      "default": {},
+      "scope": "global",
+      "description": "Which Picture-adjustment groups are expanded"
+    },
+    {
+      "id": "L-010",
+      "key": "customFilterPreset",
+      "type": "jsonObject",
+      "default": null,
+      "scope": "global",
+      "description": "User's Custom live-filter values"
+    },
+    {
+      "id": "L-011",
+      "key": "skipEmpty",
+      "type": "bool",
+      "default": false,
+      "scope": "global",
+      "description": "Skip empty gaps in Playback"
+    },
+    {
+      "id": "L-012",
+      "key": "ocrPlateOnly",
+      "type": "bool",
+      "default": false,
+      "scope": "global",
+      "description": "Last Number plate choice in Read text"
+    },
+    {
+      "id": "L-014",
+      "key": "recorderNoticeDismissed",
+      "type": "string",
+      "default": null,
+      "scope": "memory",
+      "description": "Which recorder notice was dismissed this session (in-memory only)"
+    },
+    {
+      "id": "L-015",
+      "key": "inMemoryViewState",
+      "type": "jsonObject",
+      "default": null,
+      "scope": "memory",
+      "description": "Fit override, pending fullscreen, last Events search, cached results (in-memory only)"
+    },
+    {
+      "id": "L-017",
+      "key": "windowState",
+      "type": "jsonObject",
+      "default": null,
+      "scope": "window",
+      "description": "Last route, window frame, display, full-screen state, sidebar collapsed, Events filters"
+    },
+    {
+      "id": "L-018",
+      "key": "keepDisplayAwake",
+      "type": "bool",
+      "default": true,
+      "scope": "global",
+      "description": "Keep display awake while showing live or playing video (M-029)"
+    },
+    {
+      "id": "L-019",
+      "key": "eventNotificationsOn",
+      "type": "bool",
+      "default": false,
+      "scope": "account",
+      "description": "Event notifications enabled (M-033)"
+    },
+    {
+      "id": "L-019",
+      "key": "notificationCameraIds",
+      "type": "stringArray",
+      "default": null,
+      "scope": "account",
+      "description": "Allowed camera IDs for event notifications (null means all cameras)"
+    },
+    {
+      "id": "L-019",
+      "key": "notificationEventKinds",
+      "type": "stringArray",
+      "default": null,
+      "scope": "account",
+      "description": "Allowed event kinds for event notifications (null means all except bookmark)"
+    },
+    {
+      "id": "L-020",
+      "key": "showDockBadge",
+      "type": "bool",
+      "default": true,
+      "scope": "global",
+      "description": "Show unread event count on the Dock icon (M-037)"
+    }
+  ],
+  "excluded_rows": [
+    { "id": "L-001", "reason": "N/A (TV mode, NA-012)" },
+    { "id": "L-002", "reason": "N/A (TV mode, NA-012)" },
+    { "id": "L-003", "reason": "N/A (TV mode, NA-012)" },
+    { "id": "L-007", "reason": "N/A (TV mode, NA-012)" },
+    { "id": "L-013", "reason": "N/A (web-only hevcBroken, F-053)" },
+    { "id": "L-016", "reason": "Keychain only, never UserDefaults (se_session cookie)" }
+  ]
+}
