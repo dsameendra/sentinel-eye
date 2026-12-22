@@ -74,9 +74,34 @@ public final class LoopbackHTTP: Sendable {
         return "se_session=\(cookie)"
     }
 
+    /// RFC 9110 `tchar` token check for header names (rejects empty, `:`, whitespace, control, non-ASCII).
+    static func validateHeaderName(_ name: String) throws {
+        let ok = !name.isEmpty && name.utf8.allSatisfy { b in
+            switch b {
+            case 0x30 ... 0x39, 0x41 ... 0x5A, 0x61 ... 0x7A: return true
+            case UInt8(ascii: "!"), UInt8(ascii: "#"), UInt8(ascii: "$"), UInt8(ascii: "%"),
+                 UInt8(ascii: "&"), UInt8(ascii: "'"), UInt8(ascii: "*"), UInt8(ascii: "+"),
+                 UInt8(ascii: "-"), UInt8(ascii: "."), UInt8(ascii: "^"), UInt8(ascii: "_"),
+                 UInt8(ascii: "`"), UInt8(ascii: "|"), UInt8(ascii: "~"): return true
+            default: return false
+            }
+        }
+        if !ok { throw VerifiedConnectionError.invalidRequest("invalid header name") }
+    }
+
     static func validateNoControlChars(_ value: String, field: String) throws {
         for b in value.utf8 where b < 0x20 || b == 0x7F {
             throw VerifiedConnectionError.invalidRequest("control character in \(field)")
+        }
+    }
+
+    /// Rejects empty paths, control chars, space (`0x20`), `#` (`0x23`), DEL (`0x7F`), and non-ASCII bytes (`>= 0x80`).
+    static func validateRequestTarget(_ path: String) throws {
+        guard !path.isEmpty else {
+            throw VerifiedConnectionError.invalidRequest("empty path")
+        }
+        for b in path.utf8 where b <= 0x20 || b == 0x23 || b == 0x7F || b >= 0x80 {
+            throw VerifiedConnectionError.invalidRequest("invalid byte in path")
         }
     }
 
@@ -89,13 +114,10 @@ public final class LoopbackHTTP: Sendable {
     ) throws -> Data {
         try validateNoControlChars(host, field: "host")
         try validateNoControlChars(request.method, field: "method")
-        try validateNoControlChars(request.path, field: "path")
         guard !request.method.isEmpty else {
             throw VerifiedConnectionError.invalidRequest("empty method")
         }
-        guard !request.path.isEmpty else {
-            throw VerifiedConnectionError.invalidRequest("empty path")
-        }
+        try validateRequestTarget(request.path)
         if let cookie {
             try validateNoControlChars(cookie, field: "cookie")
         }
@@ -119,6 +141,7 @@ public final class LoopbackHTTP: Sendable {
             try validateNoControlChars(rawKey, field: "header key")
             try validateNoControlChars(value, field: "header value")
             let trimmedKey = rawKey.trimmingCharacters(in: .whitespaces)
+            try validateHeaderName(trimmedKey)
             if suppressed.contains(trimmedKey.lowercased()) {
                 continue
             }
