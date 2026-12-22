@@ -87,9 +87,10 @@ public final class AppContext {
         await sockets.remove(id)
     }
 
-    /// Reports the close code of a WebSocket; 4401 ends the session.
-    public func socketClosed(code: Int) async {
-        await session.handleWebSocketClose(code: code, currentRoute: router.currentRoute.hashPath)
+    /// Reports the close code of a WebSocket; 4401 ends the session. `sentCookie` is the cookie it was opened with, so
+    /// a socket left over from an earlier session can't end the current one.
+    public func socketClosed(code: Int, sentCookie: String?) async {
+        await session.handleWebSocketClose(code: code, sentCookie: sentCookie, currentRoute: router.currentRoute.hashPath)
     }
 }
 

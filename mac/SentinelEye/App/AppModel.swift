@@ -23,7 +23,7 @@ final class AppModel {
     @ObservationIgnored private var allocation: PortAllocation?
     /// Generation of the backend `session.apiClient` talks to, so its answers are attributed to that backend.
     @ObservationIgnored private var clientGeneration = 0
-    @ObservationIgnored private var isShuttingDown = false
+    @ObservationIgnored private(set) var isShuttingDown = false
 
     var session: SessionStore { context.session }
     var router: Router { context.router }
@@ -42,6 +42,10 @@ final class AppModel {
         session.onUnverifiedBackend = { [weak self] in
             guard let self else { return }
             send(.handshakeFailed(generation: clientGeneration))
+        }
+        session.onUnconfirmedOwner = { [weak self] in
+            guard let self else { return }
+            send(.ownerUnconfirmed(generation: clientGeneration))
         }
         router.onAccountAction = { [weak self] in self?.handle($0) }
     }
@@ -105,6 +109,7 @@ final class AppModel {
 
     var needsShutdown: Bool {
         guard let supervisor else { return false }
+        if supervisor.isStopping { return true }
         switch supervisor.state {
         case .idle, .stopped: return false
         default: return true
@@ -118,11 +123,9 @@ final class AppModel {
             return
         }
         supervisor.stop {
-            DispatchQueue.main.async {
-                self.instanceGuard?.clearExitedChildProcesses()
-                self.instanceGuard?.releaseLock()
-                completion()
-            }
+            self.instanceGuard?.clearExitedChildProcesses()
+            self.instanceGuard?.releaseLock()
+            completion()
         }
     }
 
@@ -174,12 +177,20 @@ final class AppModel {
         case .authorizeReset:
             Task { await authorizeReset() }
         case .stopEngineForReset:
-            supervisor?.stop {
-                DispatchQueue.main.async {
-                    self.instanceGuard?.clearExitedChildProcesses()
-                    self.send(.engineStoppedForReset)
-                }
-            }
+            stopEngine(then: .engineStoppedForReset)
+        case .stopEngineForRetry:
+            stopEngine(then: .engineStoppedForRetry)
+        }
+    }
+
+    private func stopEngine(then event: LaunchEvent) {
+        guard let supervisor else {
+            send(event)
+            return
+        }
+        supervisor.stop {
+            self.instanceGuard?.clearExitedChildProcesses()
+            self.send(event)
         }
     }
 
@@ -220,19 +231,28 @@ final class AppModel {
 
         let guardian = instanceGuard ?? makeInstanceGuard(plan)
         instanceGuard = guardian
-        if !guardian.lock.isHeld {
-            switch guardian.acquireLockAndSweepOrphans() {
-            case .success:
+        let isFirstCheck = !guardian.lock.isHeld
+        // On every check, not only the first: a process that outlived a stop is still on record.
+        switch guardian.acquireLockAndSweepOrphans() {
+        case let .success(sweep):
+            if isFirstCheck {
                 LaunchLogFile.rotateIfLarge(plan.supervisorLogPath)
                 LaunchLogFile.rotateIfLarge(plan.backendLogPath)
                 log("data directory ready, lock held")
-            case .failure(.alreadyRunning):
-                send(.alreadyRunning)
-                return
-            case .failure(.ioError(_, let message)):
-                send(.preflightFailed("The data folder can't be locked: \(message)."))
+            }
+            let survivors = await guardian.finishSweep(sweep)
+            guard survivors.isEmpty else {
+                let pids = survivors.map { String($0.pid) }.joined(separator: ", ")
+                log("orphaned process(es) could not be killed: pid=\(pids)")
+                send(.preflightFailed("An earlier video engine is still running (process \(pids)). Restart your Mac if it doesn't stop."))
                 return
             }
+        case .failure(.alreadyRunning):
+            send(.alreadyRunning)
+            return
+        case .failure(.ioError(_, let message)):
+            send(.preflightFailed("The data folder can't be locked: \(message)."))
+            return
         }
 
         switch await guardian.checkBeforeLaunch() {
@@ -246,14 +266,11 @@ final class AppModel {
     }
 
     private func makeInstanceGuard(_ plan: EnginePlan) -> InstanceGuard {
-        let settingsURL = plan.dataDirectory.appendingPathComponent("settings.json")
         return InstanceGuard(
             dataDirectory: plan.dataDirectory,
             configuredBackendPorts: plan.foreignProbePorts,
             configuredGo2rtcPort: plan.foreignGo2rtcPort,
-            ourRecorderHostProvider: {
-                (try? Data(contentsOf: settingsURL)).flatMap(RecorderHostReader.host(fromSettings:))
-            },
+            ourRecorderHostProvider: { Self.recorderHost(in: plan) },
             excludedPortsProvider: { [weak self] in
                 MainActor.assumeIsolated {
                     guard let allocation = self?.allocation else { return [] }
@@ -263,6 +280,11 @@ final class AppModel {
             logFilePath: plan.supervisorLogPath,
             onStopOwnBackend: { [weak self] in self?.send(.stopEngineRequested) }
         )
+    }
+
+    private static func recorderHost(in plan: EnginePlan) -> String? {
+        (try? Data(contentsOf: plan.dataDirectory.appendingPathComponent("settings.json")))
+            .flatMap(RecorderHostReader.host(fromSettings:))
     }
 
     private static func describe(_ error: DataDirectoryError) -> String {
@@ -313,7 +335,14 @@ final class AppModel {
         supervisor.onStateChange = { [weak self] state in
             var tail = ""
             if case .failed = state {
-                tail = LaunchLogTail.make(from: LaunchLogFile.tail(plan.backendLogPath), secrets: [secret.rawValue])
+                tail = LaunchLogTail.make(
+                    from: LaunchLogFile.tail(plan.backendLogPath),
+                    secrets: [secret.rawValue],
+                    recorderHost: Self.recorderHost(in: plan)
+                )
+            }
+            if case let .healthy(_, guardian) = state, guardian > 0 {
+                self?.instanceGuard?.refreshProcessGroup(guardian)
             }
             self?.send(.engine(state, logTail: tail))
         }
@@ -361,11 +390,18 @@ final class AppModel {
             connectionSecret = secret
             guard let guardian = endpoint.guardianPID else { return }
             instanceGuard?.recordProcessGroup(guardian)
-            owner = await Self.findListener(port: endpoint.port, guardianPID: guardian)
+            let finding = await Self.findListener(port: endpoint.port, guardianPID: guardian)
             guard generation == flow.generation else { return }
-            guard owner != nil else {
+            switch finding {
+            case let .ours(identity):
+                owner = identity
+            case .foreign:
                 log("the listener on port \(endpoint.port) is not our backend")
                 send(.handshakeFailed(generation: generation))
+                return
+            case let .unknown(cause):
+                log("the owner of port \(endpoint.port) can't be confirmed (\(cause))")
+                send(.ownerUnconfirmed(generation: generation))
                 return
             }
         case .invalid:
@@ -399,6 +435,10 @@ final class AppModel {
         } catch VerifiedConnectionError.unverified {
             send(.handshakeFailed(generation: generation))
             return
+        } catch let VerifiedConnectionError.ownerUnknown(_, cause) {
+            log("the owner of port \(endpoint.port) can't be confirmed (\(cause))")
+            send(.ownerUnconfirmed(generation: generation))
+            return
         } catch {
             send(.session(.serverUnreachable(message: "Couldn't reach the video engine."), generation: generation))
             return
@@ -413,17 +453,17 @@ final class AppModel {
         await session.connect(to: APIClient(connection: connection))
     }
 
-    /// The supervisor knows the guardian; the listener is the guardian's child. Retried because a loaded Mac can make
-    /// one `lsof` time out, and treating that as an attack would restart a healthy engine.
-    private nonisolated static func findListener(port: UInt16, guardianPID: pid_t) async -> ProcessIdentity? {
+    /// The supervisor knows the guardian; the listener is the guardian's child. Looks again unless it is ours: a loaded
+    /// Mac can make one `lsof` time out, and treating that as an attack would restart a healthy engine.
+    private nonisolated static func findListener(port: UInt16, guardianPID: pid_t) async -> ListenerFinding {
+        var finding = ListenerFinding.unknown(.unreadable)
         for attempt in 0 ..< 3 {
             if attempt > 0 { try? await Task.sleep(for: .milliseconds(300)) }
-            let records = (try? LibprocProcessTable().tcpListeners(onPort: port)) ?? []
-            if let identity = BackendListener.identity(records: records, guardianPID: guardianPID, parentOf: parent(of:)) {
-                return identity
-            }
+            let records = (try? LibprocProcessTable().tcpListeners(onPort: port)) ?? [.unreadable]
+            finding = BackendListener.classify(records: records, guardianPID: guardianPID, parentOf: parent(of:))
+            if case .ours = finding { break }
         }
-        return nil
+        return finding
     }
 
     private nonisolated static func parent(of pid: Int32) -> Int32? {

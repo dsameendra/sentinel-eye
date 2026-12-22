@@ -18,6 +18,8 @@ public final class SessionStore {
     @ObservationIgnored var onLaunchOutcome: ((LaunchOutcome) -> Void)?
     /// The backend failed its hello on a later connection (SEC-a2): the supervisor has to re-evaluate the port.
     @ObservationIgnored var onUnverifiedBackend: (() -> Void)?
+    /// Asking who we are was refused because the port's owner couldn't be told. Not a sign of an attack.
+    @ObservationIgnored var onUnconfirmedOwner: (() -> Void)?
 
     public private(set) var launchOutcome: LaunchOutcome? {
         didSet {
@@ -50,8 +52,7 @@ public final class SessionStore {
     }
 
     public func currentCookieHeader() async -> String? {
-        guard let token = await core.currentToken else { return nil }
-        return "\(SessionConstants.sessionCookieName)=\(token.rawValue)"
+        await core.cookieHeader
     }
 
     /// Points the session at a newly verified backend and asks it who we are.
@@ -98,6 +99,10 @@ public final class SessionStore {
         } catch {
             guard client === apiClient else { return .serverUnreachable(message: "") }
             if reportIfUnverified(error, from: client) { return .serverUnreachable(message: "") }
+            if case .ownerUnknown? = error as? VerifiedConnectionError, let onUnconfirmedOwner {
+                onUnconfirmedOwner()
+                return .serverUnreachable(message: "")
+            }
             outcome = SessionDecision.launch(
                 error: .network("Couldn't reach the Sentinel Eye backend."),
                 hadStoredSession: hadStoredSession
@@ -275,26 +280,20 @@ public final class SessionStore {
             await applyLaunchOutcome(.forceTwoFactor(currentUser))
             return true
         }
-        guard SessionDecision.shouldInvalidateSession(httpError: error),
-              await currentCookieHeader() == sentCookie else { return false }
-        if await handleInvalidation(currentRoute: currentRoute) { return true }
-        // No cookie to lose (trusted network, or sign-in was just turned on): ask again who we are.
-        await refresh()
-        return true
+        guard SessionDecision.shouldInvalidateSession(httpError: error) else { return false }
+        return await endSession(sentCookie: sentCookie, currentRoute: currentRoute)
     }
 
+    /// `sentCookie` is what the socket was opened with, for the same reason as in `handleHTTPFailure`.
     @discardableResult
-    public func handleWebSocketClose(code: Int, currentRoute: String? = nil) async -> Bool {
+    public func handleWebSocketClose(code: Int, sentCookie: String?, currentRoute: String? = nil) async -> Bool {
         guard SessionDecision.shouldInvalidateSession(webSocketCloseCode: code) else { return false }
-        if await handleInvalidation(currentRoute: currentRoute) { return true }
-        await refresh()
-        return true
+        return await endSession(sentCookie: sentCookie, currentRoute: currentRoute)
     }
 
     /// Stores a refreshed cookie, unless the request belonged to a session that has been replaced or signed out since.
     public func applyResponseHeaders(_ headers: [String: String], sentCookie: String?) async {
-        guard await currentCookieHeader() == sentCookie else { return }
-        if await core.applySetCookie(from: headers) {
+        if await core.applySetCookie(from: headers, sentCookie: sentCookie) {
             storageWarning = await core.lastWarning
         }
     }
@@ -311,9 +310,18 @@ public final class SessionStore {
 
     // MARK: - Helpers
 
-    private func handleInvalidation(currentRoute: String?) async -> Bool {
-        let handled = await core.handleUnauthorized(currentRoute: currentRoute, closeAllSockets: closeAllSockets)
-        guard handled else { return false }
+    /// False when the answer belonged to a session that has been replaced.
+    private func endSession(sentCookie: String?, currentRoute: String?) async -> Bool {
+        switch await core.invalidate(sentCookie: sentCookie, currentRoute: currentRoute, closeAllSockets: closeAllSockets) {
+        case .stale:
+            return false
+        case .noSession:
+            // No cookie to lose (trusted network, or sign-in was just turned on): ask again who we are.
+            await refresh()
+            return true
+        case .ended:
+            break
+        }
         cancelCountdown()
         currentUser = nil
         pendingRoute = await core.savedRoute

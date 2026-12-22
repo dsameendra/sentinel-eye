@@ -89,7 +89,8 @@ struct LaunchFlowPreflightTests {
         let holder = PortHolder(pid: 9, command: "nginx")
         #expect(flow.handle(.portInUse(18007, [holder])).isEmpty)
         #expect(flow.screen == .portInUse(18007, [holder]))
-        #expect(flow.handle(.retry) == [.runPreflight])
+        #expect(flow.handle(.retry) == [.stopEngineForRetry])
+        #expect(flow.handle(.engineStoppedForRetry) == [.runPreflight])
     }
 }
 
@@ -120,7 +121,9 @@ struct LaunchFlowEngineTests {
         var flow = connected()
         _ = flow.handle(.engine(.failed(message: "It didn't respond.", logTail: "", waitingForRetry: true), logTail: "last line"))
         #expect(flow.screen == .failed(LaunchFailure(title: LaunchFailure.cantStartTitle, message: "It didn't respond.", logTail: "last line")))
-        #expect(flow.handle(.retry) == [.runPreflight])
+        // The supervisor gave up on it, but its processes may still be dying.
+        #expect(flow.handle(.retry) == [.stopEngineForRetry])
+        #expect(flow.handle(.engineStoppedForRetry) == [.runPreflight])
     }
 
     @Test func restartKeepsShellContentUnderAnOverlay() {
@@ -157,6 +160,7 @@ struct LaunchFlowEngineTests {
         #expect(failure.title == "This isn't the Sentinel Eye video engine on port 7")
         // A retry is a clean slate: a later, unrelated failure must not be blamed on the refused port.
         _ = flow.handle(.retry)
+        _ = flow.handle(.engineStoppedForRetry)
         _ = flow.handle(.preflightPassed)
         _ = flow.handle(.engine(.failed(message: "m", logTail: "", waitingForRetry: true), logTail: ""))
         #expect(flow.screen == .failed(LaunchFailure(title: LaunchFailure.cantStartTitle, message: "m")))
@@ -187,7 +191,84 @@ struct LaunchFlowEngineTests {
         #expect(flow.handle(.stopEngineRequested) == [.stopEngine])
         _ = flow.handle(.engine(.stopped, logTail: ""))
         #expect(flow.screen == .engineStopped)
-        #expect(flow.handle(.retry) == [.runPreflight])
+        #expect(flow.handle(.retry) == [.stopEngineForRetry])
+        #expect(flow.handle(.engineStoppedForRetry) == [.runPreflight])
+    }
+}
+
+@Suite("Launch flow: retry with an engine that may still run")
+struct LaunchFlowRetryTests {
+    private let healthy = LaunchEvent.engine(.healthy(port: 50001, spawnedPID: 42), logTail: "")
+
+    private func rejected() -> LaunchFlow {
+        var flow = connected()
+        _ = flow.handle(.session(.backendRejectedApp, generation: flow.generation))
+        return flow
+    }
+
+    @Test func theEngineIsGoneBeforeAnythingIsChecked() {
+        var flow = rejected()
+        #expect(flow.handle(.retry) == [.stopEngineForRetry])
+        #expect(flow.screen == .starting(.checking))
+        // Nothing may start a second backend on the data directory meanwhile.
+        #expect(flow.handle(.preflightPassed).isEmpty)
+        #expect(flow.handle(.retry).isEmpty)
+        #expect(flow.handle(.engine(.stopped, logTail: "")).isEmpty)
+        #expect(flow.screen == .starting(.checking))
+        #expect(flow.handle(.engineStoppedForRetry) == [.runPreflight])
+        #expect(flow.handle(.engineStoppedForRetry).isEmpty)
+        #expect(flow.handle(.preflightPassed) == [.startEngine])
+    }
+
+    @Test func lateHealthyBeforeTheForeignBackendIsIgnored() {
+        var flow = rejected()
+        _ = flow.handle(.retry)
+        #expect(flow.handle(healthy).isEmpty)
+        _ = flow.handle(.engineStoppedForRetry)
+        #expect(flow.handle(healthy).isEmpty)
+        _ = flow.handle(.foreignBackend([finding], typed))
+        #expect(flow.screen == .foreignBackend([finding], typed))
+    }
+
+    @Test func lateHealthyAfterTheForeignBackendIsIgnored() {
+        var flow = rejected()
+        _ = flow.handle(.retry)
+        _ = flow.handle(.engineStoppedForRetry)
+        _ = flow.handle(.foreignBackend([finding], typed))
+        #expect(flow.handle(healthy).isEmpty)
+        #expect(flow.handle(.engine(.restarting(attempt: 1, delay: 1, reason: "x"), logTail: "")).isEmpty)
+        #expect(flow.screen == .foreignBackend([finding], typed))
+    }
+
+    @Test func aLatePortFailureDoesNotReplaceTheCheck() {
+        var flow = rejected()
+        _ = flow.handle(.retry)
+        _ = flow.handle(.portInUse(18007, []))
+        #expect(flow.screen == .starting(.checking))
+    }
+}
+
+@Suite("Launch flow: an owner that can't be confirmed")
+struct LaunchFlowUnconfirmedTests {
+    @Test func itIsRefusedWithoutCountingAsAnAttack() {
+        var flow = inShell()
+        #expect(flow.handle(.ownerUnconfirmed(generation: flow.generation)) == [.closeShell])
+        guard case .failed = flow.screen else { Issue.record("expected failure"); return }
+        // Another user's listener stays invisible on this port, so trying again must pick a new one.
+        #expect(flow.handle(.retry) == [.stopEngineForRetry])
+    }
+
+    @Test func aRestartingEngineReplacesTheCard() {
+        var flow = connected()
+        _ = flow.handle(.ownerUnconfirmed(generation: flow.generation))
+        _ = flow.handle(.engine(.restarting(attempt: 1, delay: 1, reason: "x"), logTail: ""))
+        #expect(flow.screen == .starting(.engine))
+    }
+
+    @Test func aStaleReportIsIgnored() {
+        var flow = connected()
+        #expect(flow.handle(.ownerUnconfirmed(generation: flow.generation - 1)).isEmpty)
+        #expect(flow.screen == .starting(.connecting))
     }
 }
 

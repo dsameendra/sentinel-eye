@@ -19,8 +19,17 @@ public enum ListenerOwnerRecord: Equatable, Sendable {
     case unreadable
 }
 
+/// Why the owner of a port can't be told: the engine just died, `lsof` timed out, or the process is unreadable.
+public enum UnknownOwner: Equatable, Sendable {
+    case noListener
+    case unreadable
+}
+
 /// Error thrown when a TCP port is not exclusively owned by the expected process.
 public enum ListenerOwnershipError: Error, Equatable, Sendable {
+    /// Refused like any other failure, but it says nothing about who is there.
+    case unknown(port: UInt16, cause: UnknownOwner)
+    /// Somebody else listens on the port.
     case notOwned(port: UInt16, reason: String)
 }
 
@@ -170,45 +179,26 @@ public struct ListenerOwnership: Sendable {
         self.provider = provider
     }
 
+    /// A listener that is certainly foreign wins over an unreadable one beside it.
     public func verify(port: UInt16, expected: ProcessIdentity) throws {
-        let records: [ListenerOwnerRecord]
-        do {
-            records = try provider.tcpListeners(onPort: port)
-        } catch {
-            throw ListenerOwnershipError.notOwned(
-                port: port,
-                reason: "unable to inspect listeners: \(error)"
-            )
+        guard let records = try? provider.tcpListeners(onPort: port) else {
+            throw ListenerOwnershipError.unknown(port: port, cause: .unreadable)
         }
-
-        guard !records.isEmpty else {
-            throw ListenerOwnershipError.notOwned(
-                port: port,
-                reason: "no listener on port \(port)"
-            )
-        }
-
-        for record in records {
-            switch record {
-            case .unreadable:
+        for case let .owned(identity) in records {
+            if identity.pid != expected.pid {
                 throw ListenerOwnershipError.notOwned(
                     port: port,
-                    reason: "unreadable listener on port \(port)"
+                    reason: "foreign pid \(identity.pid) on port \(port)"
                 )
-            case let .owned(identity):
-                if identity.pid != expected.pid {
-                    throw ListenerOwnershipError.notOwned(
-                        port: port,
-                        reason: "foreign pid \(identity.pid) on port \(port)"
-                    )
-                }
-                if identity.startTime != expected.startTime {
-                    throw ListenerOwnershipError.notOwned(
-                        port: port,
-                        reason: "start time mismatch for pid \(identity.pid) on port \(port)"
-                    )
-                }
+            }
+            if identity.startTime != expected.startTime {
+                throw ListenerOwnershipError.notOwned(
+                    port: port,
+                    reason: "start time mismatch for pid \(identity.pid) on port \(port)"
+                )
             }
         }
+        if records.isEmpty { throw ListenerOwnershipError.unknown(port: port, cause: .noListener) }
+        if records.contains(.unreadable) { throw ListenerOwnershipError.unknown(port: port, cause: .unreadable) }
     }
 }

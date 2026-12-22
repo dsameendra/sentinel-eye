@@ -31,6 +31,12 @@ final class Supervisor: ObservableObject {
 
     private var scheduledTask: Task<Void, Never>?
     private var escalationTasks: [pid_t: Task<Void, Never>] = [:]
+    /// Callers of `stop` waiting for the same processes to end; nil when no stop is running.
+    private var stopWaiters: [@MainActor @Sendable () -> Void]?
+    private nonisolated static let killConfirmSeconds: TimeInterval = 2
+
+    /// `state` already says `.stopped` while the processes are still ending.
+    var isStopping: Bool { stopWaiters != nil }
     private nonisolated(unsafe) var sleepObserver: (any NSObjectProtocol)?
     private nonisolated(unsafe) var wakeObserver: (any NSObjectProtocol)?
 
@@ -105,9 +111,17 @@ final class Supervisor: ObservableObject {
         apply(effects)
     }
 
-    func stop(completion: @escaping @Sendable () -> Void) {
+    /// Calls back on the main queue once every process of this engine is gone.
+    func stop(completion: @escaping @MainActor @Sendable () -> Void) {
+        guard stopWaiters == nil else {
+            stopWaiters?.append(completion)
+            return
+        }
+        stopWaiters = [completion]
         scheduledTask?.cancel()
         scheduledTask = nil
+        // Groups of engines that were replaced or failed and may still be dying: this stop takes over killing them.
+        var groups = Set(escalationTasks.keys)
         for task in escalationTasks.values {
             task.cancel()
         }
@@ -116,6 +130,7 @@ final class Supervisor: ObservableObject {
         let activePGID = machine.guardianPGID ?? launcher.activeProcess?.pgid
         if let pgid = activePGID, pgid > 0 {
             launcher.markNormalCleanup(pgid: pgid)
+            groups.insert(pgid)
         }
 
         let effects = machine.stop(now: now())
@@ -128,23 +143,29 @@ final class Supervisor: ObservableObject {
         })
         launcher.closeStdinPipe()
 
-        guard let pgid = activePGID, pgid > 0 else {
-            completion()
-            return
-        }
-
         let launcher = self.launcher
-        DispatchQueue.global(qos: .utility).async {
-            let deadline = Date().addingTimeInterval(SupervisorConstants.guardianDeathKillGraceSeconds)
-            while Date() < deadline {
-                if Darwin.killpg(pgid, 0) != 0 && errno == ESRCH {
-                    completion()
-                    return
-                }
-                Thread.sleep(forTimeInterval: 0.05)
+        DispatchQueue.global(qos: .utility).async { [groups] in
+            let left = Self.waitUntilGone(groups, seconds: SupervisorConstants.guardianDeathKillGraceSeconds)
+            for pgid in left {
+                launcher.killGroup(pgid: pgid, signal: SIGKILL, mechanism: "stop-escalation")
             }
-            launcher.killGroup(pgid: pgid, signal: SIGKILL, mechanism: "stop-escalation")
-            completion()
+            _ = Self.waitUntilGone(left, seconds: Self.killConfirmSeconds)
+            DispatchQueue.main.async {
+                let waiters = self.stopWaiters ?? []
+                self.stopWaiters = nil
+                waiters.forEach { $0() }
+            }
+        }
+    }
+
+    /// Returns the process groups that still exist after `seconds`.
+    private nonisolated static func waitUntilGone(_ groups: Set<pid_t>, seconds: TimeInterval) -> Set<pid_t> {
+        let deadline = Date().addingTimeInterval(seconds)
+        var left = groups
+        while true {
+            left = left.filter { !(Darwin.killpg($0, 0) != 0 && errno == ESRCH) }
+            guard !left.isEmpty, Date() < deadline else { return left }
+            Thread.sleep(forTimeInterval: 0.05)
         }
     }
 

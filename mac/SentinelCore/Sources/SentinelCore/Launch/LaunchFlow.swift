@@ -70,6 +70,8 @@ public enum LaunchEvent: Equatable, Sendable {
     case portInUse(UInt16, [PortHolder])
     case engine(SupervisorState, logTail: String)
     case handshakeFailed(generation: Int)
+    /// The port's owner couldn't be read, or nobody listens. Refused, but no sign of an attack.
+    case ownerUnconfirmed(generation: Int)
     case session(LaunchOutcome, generation: Int)
     case retry
     case stopEngineRequested
@@ -79,6 +81,7 @@ public enum LaunchEvent: Equatable, Sendable {
     case resetAuthorized
     case resetDenied
     case engineStoppedForReset
+    case engineStoppedForRetry
     case resetFinished
 }
 
@@ -96,6 +99,8 @@ public enum LaunchEffect: Equatable, Sendable {
     case beginTwoFactor
     case authorizeReset
     case stopEngineForReset
+    /// Stop the engine and answer `.engineStoppedForRetry` once its processes are gone.
+    case stopEngineForRetry
 }
 
 public struct LaunchFlow: Equatable, Sendable {
@@ -104,6 +109,7 @@ public struct LaunchFlow: Equatable, Sendable {
         case alreadyRunning
         case portInUse(UInt16, [PortHolder])
         case failed(LaunchFailure, reconnect: Bool)
+        case ownerUnconfirmed(LaunchFailure)
         case engineStopped
     }
 
@@ -137,6 +143,10 @@ public struct LaunchFlow: Equatable, Sendable {
     private var session: Session = .none
     private var reset: Reset = .none
     private var refusedPort: UInt16?
+    /// From the first start until a stop was confirmed. A failed or stopped engine can still have dying processes,
+    /// and two backends must never share the data directory.
+    private var engineMayRun = false
+    private var isStoppingForRetry = false
 
     public init() {}
 
@@ -152,7 +162,7 @@ public struct LaunchFlow: Equatable, Sendable {
         case let .foreignBackend(findings, policy): return .foreignBackend(findings, policy)
         case .alreadyRunning: return .alreadyRunning
         case let .portInUse(port, holders): return .portInUse(port, holders)
-        case let .failed(failure, _): return .failed(failure)
+        case let .failed(failure, _), let .ownerUnconfirmed(failure): return .failed(failure)
         case .engineStopped: return .engineStopped
         case nil: break
         }
@@ -200,7 +210,7 @@ public struct LaunchFlow: Equatable, Sendable {
             return connect(to: EngineEndpoint(port: port, guardianPID: nil))
 
         case .preflightPassed:
-            guard engine == .checking else { return [] }
+            guard engine == .checking, !isStoppingForRetry else { return [] }
             return startEngine()
 
         case let .preflightFailed(message):
@@ -226,6 +236,7 @@ public struct LaunchFlow: Equatable, Sendable {
             return [.activateOtherInstance]
 
         case let .portInUse(port, holders):
+            guard engine == .starting else { return [] }
             engineWentDown(.idle)
             session = .none
             block = .portInUse(port, holders)
@@ -236,6 +247,16 @@ public struct LaunchFlow: Equatable, Sendable {
 
         case let .handshakeFailed(answered):
             return handleHandshakeFailure(generation: answered)
+
+        case let .ownerUnconfirmed(answered):
+            guard answered == generation, case let .up(endpoint) = engine else { return [] }
+            let wasInShell = if case .shell = session { true } else { false }
+            session = .none
+            block = .ownerUnconfirmed(LaunchFailure(
+                title: "Can't confirm the video engine",
+                message: "macOS didn't say which app is using port \(endpoint.port), so nothing was sent to it. Try again."
+            ))
+            return wasInShell ? [.closeShell] : []
 
         case let .session(outcome, answered):
             guard answered == generation, case .up = engine, reset == .none || reset == .authorizing else { return [] }
@@ -275,8 +296,17 @@ public struct LaunchFlow: Equatable, Sendable {
             return [.stopEngineForReset]
 
         case .engineStoppedForReset:
-            if reset == .stopping { reset = .ready }
+            if reset == .stopping {
+                reset = .ready
+                engineMayRun = false
+            }
             return []
+
+        case .engineStoppedForRetry:
+            guard isStoppingForRetry else { return [] }
+            isStoppingForRetry = false
+            engineMayRun = false
+            return [.runPreflight]
 
         case .resetFinished:
             guard reset == .ready else { return [] }
@@ -292,12 +322,15 @@ public struct LaunchFlow: Equatable, Sendable {
         session = .none
         refusedPort = nil
         engineWentDown(.checking)
-        return [.runPreflight]
+        guard engineMayRun else { return [.runPreflight] }
+        isStoppingForRetry = true
+        return [.stopEngineForRetry]
     }
 
     private mutating func startEngine() -> [LaunchEffect] {
         block = nil
         engine = .starting
+        engineMayRun = true
         return [.startEngine]
     }
 
@@ -315,6 +348,8 @@ public struct LaunchFlow: Equatable, Sendable {
     private mutating func handleEngine(_ state: SupervisorState, logTail: String) -> [LaunchEffect] {
         // During a reset the app itself stopped the engine; its state changes are not news.
         guard reset == .none || reset == .authorizing else { return [] }
+        // Nor is anything it says before we asked for it: a late `.healthy` must not replace what the check found.
+        guard engine != .checking, engine != .idle else { return [] }
 
         switch state {
         case .idle:
@@ -327,7 +362,10 @@ public struct LaunchFlow: Equatable, Sendable {
 
         case .starting, .restarting:
             if engine != .starting { engineWentDown(.starting) }
-            if case .failed(_, reconnect: true) = block { block = nil }
+            switch block {
+            case .failed(_, reconnect: true), .ownerUnconfirmed: block = nil
+            default: break
+            }
             return []
 
         case let .failed(message, stateTail, _):

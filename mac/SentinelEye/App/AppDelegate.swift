@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.log("applicationShouldTerminate")
 
+        // Quit again while the engine is still stopping: wait for the stop that is running, don't leave it behind.
+        if model.isShuttingDown { return .terminateLater }
+
         // Ask only when there is a window to show the question in.
         if !mayDiscardChanges, case .shell = model.screen, sender.windows.contains(where: \.isVisible),
            case .prompt = model.router.requestQuitApp()
@@ -49,8 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                self?.model.log("SIGTERM -> terminate")
-                self?.mayDiscardChanges = true
+                guard let self else { return }
+                self.model.log("SIGTERM -> terminate")
+                // AppKit exits at once, without asking us, when terminated again while a `.terminateLater` is pending.
+                guard !self.model.isShuttingDown else { return }
+                self.mayDiscardChanges = true
                 Self.terminateFromRunLoop()
             }
         }

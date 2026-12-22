@@ -39,16 +39,18 @@ public enum LaunchLogTail {
     public static let maxLines = 20
     private static let suspicious = [
         "password", "passwd", "secret", "token", "cookie", "se_session", "authorization", "x-sentinel-app",
-        "/api/app/hello", "private key",
+        "/api/app/hello", "private key", "verification", "rtsp://", "rtsps://",
     ]
 
-    public static func make(from text: String, secrets: [String]) -> String {
+    public static func make(from text: String, secrets: [String], recorderHost: String? = nil) -> String {
+        let host = recorderHost?.lowercased() ?? ""
         let known = secrets.filter { !$0.isEmpty }
         let safe = text.split(whereSeparator: \.isNewline).filter { line in
             let lower = line.lowercased()
             return !known.contains { line.contains($0) }
                 && !suspicious.contains { lower.contains($0) }
                 && !hasURLCredentials(lower)
+                && (host.isEmpty || !lower.contains(host))
         }
         return safe.suffix(maxLines).joined(separator: "\n")
     }
@@ -61,20 +63,43 @@ public enum LaunchLogTail {
 /// Which process may listen on the backend port. The supervisor knows the guardian; the listener is the guardian's
 /// child (SPEC 1.1), so the identity `VerifiedConnection` pins has to be derived from the process table (AC-028).
 public enum BackendListener {
+    public static func classify(
+        records: [ListenerOwnerRecord],
+        guardianPID: pid_t,
+        parentOf: (Int32) -> Int32?
+    ) -> ListenerFinding {
+        // The guardian was reaped, so there is nothing to compare with.
+        guard guardianPID > 0 else { return .unknown(.unreadable) }
+        var ours: ProcessIdentity?
+        var isUnreadable = false
+        for record in records {
+            guard case let .owned(identity) = record, let parent = parentOf(identity.pid) else {
+                isUnreadable = true
+                continue
+            }
+            guard parent == guardianPID, ours == nil || ours == identity else { return .foreign }
+            ours = identity
+        }
+        if isUnreadable { return .unknown(.unreadable) }
+        return ours.map(ListenerFinding.ours) ?? .unknown(.noListener)
+    }
+
     public static func identity(
         records: [ListenerOwnerRecord],
         guardianPID: pid_t,
         parentOf: (Int32) -> Int32?
     ) -> ProcessIdentity? {
-        guard guardianPID > 0 else { return nil }
-        var found: ProcessIdentity?
-        for record in records {
-            guard case let .owned(identity) = record, parentOf(identity.pid) == guardianPID else { return nil }
-            if let found, found != identity { return nil }
-            found = identity
+        guard case let .ours(identity) = classify(records: records, guardianPID: guardianPID, parentOf: parentOf) else {
+            return nil
         }
-        return found
+        return identity
     }
+}
+
+public enum ListenerFinding: Equatable, Sendable {
+    case ours(ProcessIdentity)
+    case unknown(UnknownOwner)
+    case foreign
 }
 
 /// Reads the one field the instance guard compares from our own settings.json; everything else in it stays unread.

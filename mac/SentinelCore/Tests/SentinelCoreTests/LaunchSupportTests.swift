@@ -82,6 +82,19 @@ struct LaunchLogTailTests {
         let tail = LaunchLogTail.make(from: text, secrets: [secret, ""])
         #expect(tail == "ok start\nok end")
     }
+
+    @Test func dropsStreamAddressesVerificationCodesAndTheRecordersHost() {
+        let text = """
+        ok start
+        opening rtsp://10.1.1.1:554/Streaming/Channels/101
+        opening RTSPS://cam/1
+        stream Verification code: ABCDEF
+        timed out talking to DVR.home.lan
+        ok end
+        """
+        #expect(LaunchLogTail.make(from: text, secrets: [], recorderHost: "dvr.home.lan") == "ok start\nok end")
+        #expect(LaunchLogTail.make(from: "ok start", secrets: [], recorderHost: "") == "ok start")
+    }
 }
 
 @Suite("Backend listener identity")
@@ -98,6 +111,181 @@ struct BackendListenerTests {
         #expect(BackendListener.identity(records: [], guardianPID: 100, parentOf: { parents[$0] }) == nil)
         #expect(BackendListener.identity(records: [.owned(backend)], guardianPID: 0, parentOf: { _ in 0 }) == nil)
         #expect(BackendListener.identity(records: [.owned(backend)], guardianPID: 100, parentOf: { _ in nil }) == nil)
+    }
+}
+
+@Suite("Why a listener isn't ours")
+struct ListenerClassificationTests {
+    private let backend = ProcessIdentity(pid: 200, startTime: Date(timeIntervalSince1970: 5))
+    private let foreign = ProcessIdentity(pid: 300, startTime: Date(timeIntervalSince1970: 6))
+
+    private func classify(_ records: [ListenerOwnerRecord], guardian: pid_t = 100) -> ListenerFinding {
+        let parents: [Int32: Int32] = [200: 100, 300: 1]
+        return BackendListener.classify(records: records, guardianPID: guardian, parentOf: { parents[$0] })
+    }
+
+    @Test func tellsAnAttackFromAnUnknown() {
+        #expect(classify([.owned(backend)]) == .ours(backend))
+        #expect(classify([]) == .unknown(.noListener))
+        #expect(classify([.unreadable]) == .unknown(.unreadable))
+        #expect(classify([.owned(backend), .unreadable]) == .unknown(.unreadable))
+        #expect(classify([.owned(foreign)]) == .foreign)
+        #expect(classify([.unreadable, .owned(foreign)]) == .foreign)
+        let vanished = ProcessIdentity(pid: 400, startTime: Date(timeIntervalSince1970: 7))
+        #expect(classify([.owned(vanished)]) == .unknown(.unreadable))
+        #expect(classify([.owned(backend)], guardian: 0) == .unknown(.unreadable))
+    }
+}
+
+/// Answers each look at the process table with the next scripted result, repeating the last one.
+private final class ScriptedTable: ProcessTableProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [[ListenerOwnerRecord]]
+    private(set) var looks = 0
+
+    init(_ answers: [[ListenerOwnerRecord]]) { self.answers = answers }
+
+    func tcpListeners(onPort port: UInt16) throws -> [ListenerOwnerRecord] {
+        lock.withLock {
+            looks += 1
+            return answers.count > 1 ? answers.removeFirst() : answers[0]
+        }
+    }
+}
+
+@Suite("Connection to an owner that can't be confirmed")
+struct UnknownOwnerConnectionTests {
+    private let backend = ProcessIdentity(pid: 200, startTime: Date(timeIntervalSince1970: 5))
+    private let foreign = ProcessIdentity(pid: 300, startTime: Date(timeIntervalSince1970: 6))
+
+    /// What verifying throws when `answers` is what the process table says, and how many transports were opened.
+    private func verify(_ table: ScriptedTable) async -> (VerifiedConnectionError?, opened: Int) {
+        let opened = Counter()
+        let connection = VerifiedConnection(
+            port: 5, secret: .generate(), expectedOwner: backend, ownership: ListenerOwnership(provider: table),
+            ownershipRecheckDelay: .milliseconds(1),
+            transportFactory: { host, port, options in
+                opened.increment()
+                return NWLoopbackTransport(host: host, port: port, options: LoopbackTransportOptions(preferNoProxies: false, useTLS: false))
+            }
+        )
+        do {
+            _ = try await connection.verifyForRequest()
+            return (nil, opened.value)
+        } catch {
+            return (error as? VerifiedConnectionError, opened.value)
+        }
+    }
+
+    @Test func unknownIsRecheckedAndRefusedUnderItsOwnName() async {
+        for (records, cause) in [([], UnknownOwner.noListener), ([ListenerOwnerRecord.unreadable], .unreadable)] {
+            let table = ScriptedTable([records])
+            let (error, opened) = await verify(table)
+            #expect(error == .ownerUnknown(port: 5, cause: cause))
+            #expect(table.looks == 3)
+            #expect(opened == 0)
+        }
+    }
+
+    @Test func aForeignOwnerIsRefusedAtOnce() async {
+        let table = ScriptedTable([[.owned(foreign)]])
+        let (error, opened) = await verify(table)
+        guard case .unverified = error else { Issue.record("got \(String(describing: error))"); return }
+        #expect(table.looks == 1)
+        #expect(opened == 0)
+    }
+
+    @Test func anUnknownThatTurnsOutForeignIsAnAttack() async {
+        let (error, opened) = await verify(ScriptedTable([[.unreadable], [.owned(foreign)]]))
+        guard case .unverified = error else { Issue.record("got \(String(describing: error))"); return }
+        #expect(opened == 0)
+    }
+
+    @Test func aPassingRecheckGoesOnToTheHello() async {
+        // The transport is deliberately unusable: getting as far as opening it is the point.
+        let (_, opened) = await verify(ScriptedTable([[.unreadable], [.owned(backend)]]))
+        #expect(opened == 1)
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
+}
+
+@Suite("Orphan sweep: TERM, then KILL")
+struct OrphanSweepFinishTests {
+    private let stubborn = ChildProcessIdentity(pid: 10, startTime: 1)
+    private let polite = ChildProcessIdentity(pid: 11, startTime: 2)
+    private let reused = ChildProcessIdentity(pid: 12, startTime: 3)
+
+    @Test func killsOnlyWhatIgnoredTermAndIsStillTheSameProcess() async {
+        var alive: [pid_t: TimeInterval] = [10: 1, 11: 2, 12: 3]
+        var killed: [pid_t] = []
+        var pauses = 0
+        let survivors = await OrphanSweeper.finishSweep(
+            terminated: [stubborn, polite, reused], termPolls: 4, killPolls: 4,
+            startTimeOf: { alive[$0] },
+            kill: { pid, signal in
+                #expect(signal == SIGKILL)
+                killed.append(pid)
+                alive[pid] = nil
+            },
+            pause: {
+                pauses += 1
+                if pauses == 1 { alive[11] = nil }
+                if pauses == 2 { alive[12] = 99 } // Its pid now belongs to somebody else.
+            }
+        )
+        #expect(killed == [10])
+        #expect(survivors.isEmpty)
+    }
+
+    @Test func survivorsAreReturnedSoTheyStayOnRecord() async {
+        let survivors = await OrphanSweeper.finishSweep(
+            terminated: [stubborn], termPolls: 2, killPolls: 2, startTimeOf: { _ in 1 }, kill: { _, _ in }, pause: {}
+        )
+        #expect(survivors == [stubborn])
+    }
+
+    @Test func nothingToWaitForDoesNotWait() async {
+        var pauses = 0
+        _ = await OrphanSweeper.finishSweep(
+            terminated: [], termPolls: 9, killPolls: 9, startTimeOf: { _ in nil }, kill: { _, _ in }, pause: { pauses += 1 }
+        )
+        #expect(pauses == 0)
+    }
+}
+
+@Suite("Answers to a replaced session")
+struct SessionCompareTests {
+    private actor Store: KeychainStoring {
+        func read(service: String, account: String) async throws -> String? { nil }
+        func write(_ value: String, service: String, account: String) async throws {}
+        func delete(service: String, account: String) async throws {}
+    }
+
+    @Test func aCookieIsStoredOnlyForTheSessionThatAsked() async throws {
+        let core = SessionStoreCore(keychain: Store())
+        #expect(await core.applySetCookie(from: ["Set-Cookie": "se_session=a"], sentCookie: nil))
+        #expect(await core.cookieHeader == "se_session=a")
+        #expect(await !core.applySetCookie(from: ["Set-Cookie": "se_session=late"], sentCookie: nil))
+        #expect(await !core.applySetCookie(from: ["Set-Cookie": "se_session=late"], sentCookie: "se_session=old"))
+        #expect(await core.cookieHeader == "se_session=a")
+        #expect(await core.applySetCookie(from: ["Set-Cookie": "se_session=b"], sentCookie: "se_session=a"))
+        #expect(await core.cookieHeader == "se_session=b")
+    }
+
+    @Test func onlyTheCurrentSessionCanBeEnded() async throws {
+        let core = SessionStoreCore(keychain: Store())
+        #expect(await core.invalidate(sentCookie: nil, currentRoute: nil, closeAllSockets: {}) == .noSession)
+        _ = await core.applySetCookie(from: ["Set-Cookie": "se_session=new"], sentCookie: nil)
+        #expect(await core.invalidate(sentCookie: "se_session=old", currentRoute: nil, closeAllSockets: {}) == .stale)
+        #expect(await core.isSignedIn)
+        #expect(await core.invalidate(sentCookie: "se_session=new", currentRoute: nil, closeAllSockets: {}) == .ended)
+        #expect(await !core.isSignedIn)
     }
 }
 

@@ -91,9 +91,11 @@ final class AppSessionWiringTests: XCTestCase {
         let backend = ScriptedBackend()
         let (context, outcomes) = makeContext(backend)
         await signIn(context, backend)
-        await context.socketClosed(code: 1006)
+        await context.socketClosed(code: 1006, sentCookie: "se_session=tok1")
         XCTAssertEqual(outcomes().count, 1)
-        await context.socketClosed(code: 4401)
+        await context.socketClosed(code: 4401, sentCookie: "se_session=old")
+        XCTAssertEqual(outcomes().count, 1, "a socket of a replaced session must not end the new one")
+        await context.socketClosed(code: 4401, sentCookie: "se_session=tok1")
         XCTAssertEqual(outcomes().last, .signIn(clearStoredSession: false, message: nil))
     }
 

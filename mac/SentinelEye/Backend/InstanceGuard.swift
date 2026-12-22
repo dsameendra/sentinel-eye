@@ -33,6 +33,10 @@ final class InstanceGuard: ObservableObject {
     private let onStopOwnBackend: (() -> Void)?
 
     private var machine = InstanceGuardStateMachine()
+    private var groupRecordedAt: TimeInterval?
+    /// Longer than guardian.py's own 8 s: an orphaned guardian first ends its group in an orderly way.
+    nonisolated static let orphanTermGraceSeconds: TimeInterval = 10
+    private static let groupRefreshSeconds: TimeInterval = 10
     private var periodicProbeTask: Task<Void, Never>?
 
     init(
@@ -162,10 +166,11 @@ final class InstanceGuard: ObservableObject {
                     _ = Darwin.kill(pid, sig)
                 }
             )
-            writeRecordedChildren(result.remainingRecords)
+            // On record until `finishSweep` has seen them gone.
+            writeRecordedChildren(result.killed + result.remainingRecords)
             if !result.killed.isEmpty {
                 let pids = result.killed.map { String($0.pid) }.joined(separator: ", ")
-                Supervisor.appendLogLine("swept orphaned backend process(es): pid=\(pids)", to: logFilePath)
+                Supervisor.appendLogLine("stopping orphaned backend process(es): pid=\(pids)", to: logFilePath)
             }
             return .success(result)
         } catch {
@@ -173,32 +178,67 @@ final class InstanceGuard: ObservableObject {
         }
     }
 
+    /// Waits for the processes the sweep sent TERM and kills the ones that ignore it (AC-106). What survives even that
+    /// is returned and stays on record.
+    func finishSweep(
+        _ sweep: OrphanSweepResult,
+        termGraceSeconds: TimeInterval = InstanceGuard.orphanTermGraceSeconds
+    ) async -> [ChildProcessIdentity] {
+        guard lock.isHeld, !sweep.killed.isEmpty else { return [] }
+        let poll = 0.1
+        let survivors = await OrphanSweeper.finishSweep(
+            terminated: sweep.killed,
+            termPolls: Int((termGraceSeconds / poll).rounded(.up)),
+            killPolls: 20,
+            startTimeOf: ProcessInspector.startTime(for:),
+            kill: { pid, signal in
+                Supervisor.appendLogLine("orphan pid=\(pid) ignored SIGTERM; killing it", to: logFilePath)
+                _ = Darwin.kill(pid, signal)
+            },
+            pause: { try? await Task.sleep(for: .seconds(poll)) }
+        )
+        writeRecordedChildren(survivors)
+        return survivors
+    }
+
     /// Records the current guardian/backend process identity strictly while the lock is held.
     func recordChildProcess(pid: pid_t) {
-        guard lock.isHeld, pid > 0 else { return }
-        guard let startTime = ProcessInspector.startTime(for: pid) else { return }
-        var records: [ChildProcessIdentity]
-        switch readRecordedChildren() {
-        case let .ok(existing):
-            // Processes that are gone need no sweep; keeping them would grow the file with every restart.
-            records = existing.filter { $0.pid != pid && ProcessInspector.startTime(for: $0.pid) == $0.startTime }
-        case .missing:
-            records = []
-        case let .error(reason):
-            Supervisor.appendLogLine("overwriting unreadable children state while recording pid=\(pid): \(reason)", to: logFilePath)
-            records = []
-        }
-        records.append(ChildProcessIdentity(pid: pid, startTime: startTime))
-        writeRecordedChildren(deduplicateByPID(records))
+        recordChildProcesses([pid])
     }
 
     /// Records everything running in the guardian's process group: the backend and go2rtc as well as the guardian, so
     /// the next launch can sweep them even if the guardian was killed too (AC-106).
     func recordProcessGroup(_ pgid: pid_t) {
         guard pgid > 0 else { return }
-        for pid in ProcessInspector.processGroupMembers(pgid) {
-            recordChildProcess(pid: pid)
+        recordChildProcesses(ProcessInspector.processGroupMembers(pgid))
+    }
+
+    /// For the health probe: go2rtc can be restarted at any time, so what was recorded at connect goes stale.
+    func refreshProcessGroup(_ pgid: pid_t, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if let groupRecordedAt, now - groupRecordedAt < Self.groupRefreshSeconds { return }
+        groupRecordedAt = now
+        recordProcessGroup(pgid)
+    }
+
+    private func recordChildProcesses(_ pids: [pid_t]) {
+        guard lock.isHeld else { return }
+        let fresh = pids.filter { $0 > 0 }.compactMap { pid in
+            ProcessInspector.startTime(for: pid).map { ChildProcessIdentity(pid: pid, startTime: $0) }
         }
+        guard !fresh.isEmpty else { return }
+        var existing: [ChildProcessIdentity] = []
+        switch readRecordedChildren() {
+        case let .ok(records):
+            existing = records
+        case .missing:
+            break
+        case let .error(reason):
+            Supervisor.appendLogLine("overwriting unreadable children state: \(reason)", to: logFilePath)
+        }
+        // Processes that are gone need no sweep; keeping them would grow the file with every restart.
+        let known = existing.filter { ProcessInspector.startTime(for: $0.pid) == $0.startTime }
+        let records = known + fresh.filter { !known.contains($0) }
+        if records != existing { writeRecordedChildren(records) }
     }
 
     func clearRecordedChildProcess(pid: pid_t) {
