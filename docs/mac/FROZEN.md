@@ -64,6 +64,7 @@ change logged here.
 | U-28 | `mac/u28-design-system` | `docs/mac/frozen/U-28.md` | frozen (fails to compile until `SentinelCore/DesignSystem` and `SentinelEye/DesignSystem` land) |
 | U-70 | `mac/u70-bundle-build` | `docs/mac/frozen/U-70.md` | frozen (fails until productised `mac/build/` scripts and expanded `pins.env` land) |
 | U-39 | `mac/u39-playback-panes` | `docs/mac/frozen/U-39.md` | frozen (fails to compile until `PaneStore`, `PaneStoreRegistry`, `DisplayLinkScheduler` land) |
+| U-71 | `mac/u71-pyav` | `docs/mac/frozen/U-71.md` | frozen (fails 26/38 until `mac/build/build-pyav.sh` and `PYAV_*` pins in `mac/build/pins.env` land) |
 | U-25 | `mac/u25-instance-safety` | `docs/mac/frozen/U-25.md` | frozen (fails to compile until `DataDirLock`, `OrphanSweeper`, `ForeignProbeClassifier`, `InstanceGuardPolicy`, `InstanceGuardStateMachine`, `PortInUseParser` land) |
 | U-65 | `mac/u65-login-item` | `docs/mac/frozen/U-65.md` | frozen (fails to compile until `LoginItemStatus`, `LoginItemServiceProtocol`, `LoginItemController`, `LastWindowClosedAction`, `TerminationPolicy` land) |
 | U-26 | `mac/u26-api-client` | `docs/mac/frozen/U-26.md` | frozen (fails to compile until `APIEndpoint`, `APIError`, `ChannelMap`, `SettingsDTO`, `StatusDTO`, `MeDTO`, `SentinelCoreAPIClient` land) |
