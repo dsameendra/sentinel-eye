@@ -1,7 +1,7 @@
 """Checks for H-10, secret-gated chained `_main_h264` source in go2rtc (docs/mac/SPEC.md SEC-d, AC-016; plan U-17).
 
-With SENTINEL_APP_SECRET unset, source_for and render_config stay byte-identical to the post-U-100 golden (direct
-`ffmpeg:rtsp://user:pass@host:port/path#video=h264` transcode source).
+With SENTINEL_APP_SECRET unset, source_for and render_config match the post-U-100 golden with the U-85 chained
+transcode source on the public name (`ffmpeg:<channel_id>_main#video=h264`).
 
 With SENTINEL_APP_SECRET set, the `_main_h264` transcode source for an unencrypted recorder chains from the internal
 main stream name (`appsecret.internal_stream_name("<channel_id>_main")`, NOT the public name) and carries none of:
@@ -62,7 +62,7 @@ log:
 streams:
   c1_sub: "rtsp://u:p@192.0.2.10:554/Streaming/Channels/102"
   c1_main: "rtsp://u:p@192.0.2.10:554/Streaming/Channels/101"
-  c1_main_h264: "ffmpeg:rtsp://u:p@192.0.2.10:554/Streaming/Channels/101#video=h264"
+  c1_main_h264: "ffmpeg:c1_main#video=h264"
 preload:
   c1_sub: video
 '''
@@ -207,18 +207,18 @@ def run_child(mode, secret, scratch, env_extra=None):
 
 
 def run(scratch):
-    # ---- 1. Secret UNSET: byte-identical to post-U-100 output
+    # ---- 1. Secret UNSET: post-U-100 output with the U-85 chain
     un, rc, out = run_child("unset_golden", False, scratch)
     check("unset: child ran", un is not None and un["secret_enabled"] is False, f"rc={rc} {out[-300:]}")
     if un:
-        check("unset: render_config is byte-identical to post-U-100 DOCKER_GOLDEN",
+        check("unset: render_config is byte-identical to the U-85 DOCKER_GOLDEN",
               un["docker_config"] == DOCKER_GOLDEN, repr(un["docker_config"][:260]))
         check("unset: source_for sub unchanged",
               un["sub"] == f"rtsp://{DVR_USER}:{DVR_PASS}@{DVR_HOST}:554/Streaming/Channels/102", repr(un["sub"]))
         check("unset: source_for main unchanged",
               un["main"] == f"rtsp://{DVR_USER}:{DVR_PASS}@{DVR_HOST}:554/Streaming/Channels/101", repr(un["main"]))
-        check("unset: source_for main_h264 is direct DVR ffmpeg URL (post-U-100)",
-              un["h264"] == f"ffmpeg:rtsp://{DVR_USER}:{DVR_PASS}@{DVR_HOST}:554/Streaming/Channels/101#video=h264",
+        check("unset: source_for main_h264 chains from the public main stream (U-85)",
+              un["h264"] == "ffmpeg:c1_main#video=h264",
               repr(un["h264"]))
         check("unset: encrypted source_for keeps exec: ... --transcode",
               un["enc_h264"].startswith("exec:") and un["enc_h264"].endswith("--out {output} --transcode"),
@@ -231,9 +231,9 @@ def run(scratch):
         check("unset loopback: webrtc.listen == 127.0.0.1:8555 and ice_servers == []",
               isinstance(doc, dict) and doc.get("webrtc") == {"listen": "127.0.0.1:8555", "ice_servers": []},
               repr(doc.get("webrtc") if isinstance(doc, dict) else doc))
-        check("unset loopback: c1_main_h264 stays direct DVR ffmpeg URL",
+        check("unset loopback: c1_main_h264 chains from the public main stream (U-85)",
               isinstance(doc, dict) and doc.get("streams", {}).get("c1_main_h264") ==
-              f"ffmpeg:rtsp://{DVR_USER}:{DVR_PASS}@{DVR_HOST}:554/Streaming/Channels/101#video=h264",
+              "ffmpeg:c1_main#video=h264",
               repr(doc.get("streams") if isinstance(doc, dict) else doc))
 
     # ---- 2. Secret SET: chained `_main_h264` on internal main name, no secrets

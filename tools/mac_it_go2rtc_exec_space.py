@@ -268,8 +268,8 @@ def e2e(go2rtc_bin, scratch, label, secret, dirname, expect_run):
     check(f"{label}: no injected command ran", not inj, inj)
 
 
-def e2e_refused(go2rtc_bin, scratch, label, dirname):
-    """Secret set, settings path under a dir with `#` (red-team F1): the channel is refused and absent, and go2rtc,
+def e2e_refused(go2rtc_bin, scratch, label, dirname, secret=True):
+    """Settings path under a dir with `#` (red-team F1): the channel is refused and absent, and go2rtc,
     which would otherwise die on the '#' in its config, stays up on the preload-only config."""
     base = scratch / label
     d = base / dirname
@@ -283,7 +283,7 @@ def e2e_refused(go2rtc_bin, scratch, label, dirname):
     cfg = base / "go2rtc.yaml"
     work = base / "cwd"
     work.mkdir()
-    res, out = run_child("render", {"paths": {"p": [str(fake), str(relay), str(st)]}, "config": str(cfg)}, True, scratch)
+    res, out = run_child("render", {"paths": {"p": [str(fake), str(relay), str(st)]}, "config": str(cfg)}, secret, scratch)
     if res is None:
         check(f"{label}: render the config", False, out[-300:])
         return
@@ -302,7 +302,7 @@ def e2e_refused(go2rtc_bin, scratch, label, dirname):
         check(f"{label}: go2rtc answers /api/streams", body is not None, (base / "go2rtc.log").read_text()[-300:])
         time.sleep(0.5)
         check(f"{label}: go2rtc is still alive after start", p.poll() is None, (base / "go2rtc.log").read_text()[-300:])
-        internal_ids = [_internal_name(f"c1_{k}") for k in ("sub", "main", "main_h264")]
+        internal_ids = [_internal_name(f"c1_{k}") for k in ("sub", "main", "main_h264")] if secret else []
         check(f"{label}: the refused channel is absent from the streams",
               body is not None and "c1_" not in body and not any(i in body for i in internal_ids), body)
     finally:
@@ -335,8 +335,11 @@ def run(scratch):
         e2e(g2, scratch, "e2e set, `sp ace` dir", True, "sp ace", True)
         e2e(g2, scratch, "e2e set, $ ; ` ' \\ ( ) in the dir name", True,
             "we ird $x; `touch INJ2` $(touch INJ) 'q' \\z", True)
-        e2e(g2, scratch, "e2e unset, `sp ace` dir", False, "sp ace", False)
+        e2e(g2, scratch, "e2e unset, `sp ace` dir", False, "sp ace", True)
         e2e_refused(g2, scratch, "e2e set, `d x#y` dir refused", "d x#y")
+        e2e(g2, scratch, "e2e unset, $ ; ` ' \\ ( ) in the dir name", False,
+            "we ird $x; `touch INJ2` $(touch INJ) 'q' \\z", True)
+        e2e_refused(g2, scratch, "e2e unset, `d x#y` dir refused", "d x#y", secret=False)
 
 
 if __name__ == "__main__":
