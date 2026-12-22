@@ -216,6 +216,10 @@ def source_for(s: Settings, ch, kind: str, transcode: bool = False) -> str:
         # our relay decrypts on demand; go2rtc starts it when a viewer connects and stops it when they leave
         return (f"exec:{_exec_arg(sys.executable)} {_exec_arg(RELAY)} stream --settings {_exec_arg(SETTINGS_FILE)} "
                 f"--channel-id {ch.id} --kind {kind} --out {{output}}" + (" --transcode" if transcode else ""))
+    if transcode and appsecret.enabled():
+        # H-10 (SEC-d): chain from the internal main stream so DVR credentials stay out of ffmpeg's argv.
+        internal_main = appsecret.internal_stream_name(stream_names(ch.id)["main"])
+        return f"ffmpeg:{internal_main}#video=h264{hwaccel.go2rtc_hardware(hwaccel.current()[0])}"
     path = (ch.main_path if kind == "main" else ch.sub_path) or \
         f"/Streaming/Channels/{ch.channel}{'01' if kind == 'main' else '02'}"
     cred = f"{urllib.parse.quote(c.username, safe='')}:{urllib.parse.quote(c.password, safe='')}@" if c.username else ""
