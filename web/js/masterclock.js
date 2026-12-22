@@ -22,7 +22,7 @@ export const FEED = {
   holdAbove: 14,     // more than this: pause the recorder's feed (RTSP PAUSE) …
   resumeBelow: 9,    // … until it falls below this
   resumeAhead: 1.0,  // after waiting for a pane, restart the clock once every pane has this much ahead
-  maxBytes: 48e6,    // encoded data kept per pane, ahead and behind: past this the feed is held whatever the time
+  maxBytes: 48e6,    // encoded bytes per pane: more than this ahead of T holds the feed; wcplayer.js keeps no more behind
 };
 
 export class MasterClock {
