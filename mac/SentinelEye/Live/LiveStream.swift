@@ -13,8 +13,9 @@ public final class LiveStream {
         case connected(codecHeader: String?)
         case stalled
         case reconnecting(attempt: Int, delay: Duration)
-        /// Close 4401 / 4403. The stream keeps retrying; these hold until a connection succeeds.
+        /// Terminal: the session is no longer valid (4401 or HTTP 401).
         case authRequired
+        /// Close 4403. The stream keeps retrying; this holds until a connection succeeds.
         case forbidden
         /// Terminal: nothing retries until `start()` is called again.
         case failed(String)
@@ -29,13 +30,15 @@ public final class LiveStream {
     private let client: MSEClient
     private let onConfig: @Sendable (FMP4Config) -> Void
     private let onSample: @Sendable (FMP4Sample) -> Void
-    private var task: Task<Void, Never>?
+    /// Kept after `stop()`, so the next run can wait for it to end.
+    @ObservationIgnored private var task: Task<Void, Never>?
     /// Bumped by `stop()`, so updates still in flight from an older run are ignored.
     private var run = 0
 
-    /// `onConfig` and `onSample` are called in stream order, one at a time, off the main actor. A new config
-    /// precedes the samples it describes, and the first sample after it is a keyframe. A call already in
-    /// progress may finish just after `stop()`.
+    /// `onConfig` and `onSample` are called in stream order, one at a time, off the main actor, also across
+    /// `stop()` and `start()`. A new config precedes the samples it describes, and the first sample after it
+    /// is a keyframe. The socket is read only as fast as they return. A call already in progress may finish
+    /// just after `stop()`; none starts after it.
     public init(
         connection: VerifiedConnection,
         config: MSEClientConfig,
@@ -57,31 +60,35 @@ public final class LiveStream {
     }
 
     deinit {
-        client.cancel()
+        task?.cancel()
     }
 
     public func start() {
+        let previous = task
         stop()
         currentConfig = nil
         lastError = nil
         state = .connecting
 
-        let events = client.events()
         let current = run
+        let client = client
         let onConfig = onConfig
         let onSample = onSample
         task = Task.detached(priority: .userInitiated) { [weak self] in
+            // The older run's callbacks must be over before this one delivers.
+            await previous?.value
             var demuxer = FMP4Demuxer()
-            for await event in events {
-                if Task.isCancelled { return }
+            // A demux error thrown here makes the client reconnect.
+            await client.run { event in
                 guard case let .fragment(data) = event else {
                     // Every new connection starts with its own init segment.
                     if case .reconnecting = event { demuxer = FMP4Demuxer() }
                     await self?.apply(event, run: current)
-                    continue
+                    return
                 }
                 do {
                     for output in try demuxer.push(data) {
+                        if Task.isCancelled { return }
                         switch output {
                         case let .config(config):
                             onConfig(config)
@@ -90,9 +97,9 @@ public final class LiveStream {
                             onSample(sample)
                         }
                     }
-                } catch {
-                    await self?.fail("Failed to demux live stream: \(error)", run: current)
-                    return
+                } catch let FMP4DemuxError.unsupportedCodec(reason) {
+                    // Reconnecting would bring the same codec again.
+                    await self?.fail("Unsupported video format: \(reason)", run: current)
                 }
             }
         }
@@ -102,8 +109,6 @@ public final class LiveStream {
     public func stop() {
         run += 1
         task?.cancel()
-        task = nil
-        client.cancel()
         state = .stopped
     }
 
@@ -132,7 +137,7 @@ public final class LiveStream {
             if action == .authRequired { state = .authRequired }
             if action == .forbidden { state = .forbidden }
         case let .reconnecting(attempt, delay):
-            if state != .authRequired && state != .forbidden {
+            if state != .forbidden {
                 state = .reconnecting(attempt: attempt, delay: delay)
             }
         case let .failed(message):

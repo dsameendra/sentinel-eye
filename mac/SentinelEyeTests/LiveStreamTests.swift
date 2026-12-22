@@ -24,26 +24,27 @@ final class LiveStreamTests: XCTestCase {
         XCTAssertEqual(log.entries, ["config", "sample", "config", "sample"])
     }
 
-    func testAuthRequiredHoldsThroughReconnecting() async throws {
+    func testAuthRequiredIsTerminal() async throws {
         let sockets = Sockets([[.closed(code: 4401, reason: "")]])
         let live = try stream(sockets, Log())
 
         live.start()
-        // The second socket opens only after `.reconnecting` and its back-off.
-        try await wait { sockets.sessions.count == 2 }
+        try await wait { live.state == .authRequired }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(sockets.sessions.count, 1)
         XCTAssertEqual(live.state, .authRequired)
         live.stop()
     }
 
-    func testMalformedFragmentFailsAndClosesTheSocket() async throws {
+    func testMalformedFragmentReconnects() async throws {
         let sockets = Sockets([[.binary(Data(count: 8))]])
         let live = try stream(sockets, Log())
 
         live.start()
-        try await wait { if case .failed = live.state { true } else { false } }
-        try await wait { sockets.sessions[0].isClosed }
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertEqual(sockets.sessions.count, 1, "a demux failure must not reconnect by itself")
+        try await wait { sockets.sessions.count == 2 }
+        XCTAssertTrue(sockets.sessions[0].isClosed)
+        if case .failed = live.state { XCTFail("a malformed fragment is not terminal") }
+        live.stop()
     }
 
     private func stream(_ sockets: Sockets, _ log: Log) throws -> LiveStream {

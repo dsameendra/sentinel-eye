@@ -346,8 +346,10 @@ public struct PlaybackSocket: Sendable {
                 timeout: Self.handshakeTimeout,
                 liveness: state.liveness)
         } catch {
+            // Only the hello can end the retries here: a wrong answer to it is never retried (AC-029). A rejected
+            // upgrade (403 before accept, W-008) or no answer at all is tried again.
             return Outcome(closeCode: nil, receivedSegment: false,
-                           impostor: (error as? VerifiedConnectionError)?.listenerFailedHello ?? false)
+                           impostor: (error as? VerifiedConnectionError)?.isFinal ?? false)
         }
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -572,15 +574,5 @@ public struct PlaybackSocket: Sendable {
         c.path = "/api/playback/ws"
         c.percentEncodedQuery = "channel=\(enc(channel))&start=\(enc(start))&speed=\(enc(speed))"
         return c.url
-    }
-}
-
-private extension VerifiedConnectionError {
-    /// The reasons `VerifiedConnection` gives for a listener that did answer the hello, wrongly. Anything else
-    /// (nothing listening, a timeout, a dropped connection) is a backend that may still be starting.
-    var listenerFailedHello: Bool {
-        guard case .unverified(_, let reason) = self else { return false }
-        return ["invalid hello proof", "hello purpose mismatch", "malformed hello JSON"].contains(reason)
-            || reason.hasPrefix("unexpected hello status")
     }
 }

@@ -72,6 +72,76 @@ public struct MSEClientConfig: Equatable, Sendable {
     }
 }
 
+/// An upgrade status that is an answer about the stream or the backend, not a failed verification.
+private struct MSEUpgradeRefused: Error {
+    let status: Int
+}
+
+/// A one-slot handoff behind ``MSEClient/events()``: `send` returns only when the consumer comes back for
+/// the next event, so a slow consumer stops the socket reads instead of filling memory.
+private actor EventHandoff {
+    private var offered: MSEClientEvent?
+    private var taken = false
+    private var sender: CheckedContinuation<Void, Never>?
+    private var receiver: CheckedContinuation<MSEClientEvent?, Never>?
+    private var stopped = false
+    private var finished = false
+
+    func send(_ event: MSEClientEvent) async {
+        if stopped { return }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            sender = done
+            if let receiver {
+                self.receiver = nil
+                taken = true
+                receiver.resume(returning: event)
+            } else {
+                offered = event
+            }
+        }
+    }
+
+    func next() async -> MSEClientEvent? {
+        if taken {
+            taken = false
+            sender?.resume()
+            sender = nil
+        }
+        if let event = offered {
+            offered = nil
+            taken = true
+            return event
+        }
+        if finished { return nil }
+        return await withCheckedContinuation { receiver = $0 }
+    }
+
+    /// Drops anything still to be delivered and releases a waiting producer, which then closes the socket.
+    func stop() {
+        stopped = true
+        offered = nil
+        sender?.resume()
+        sender = nil
+    }
+
+    /// Ends the stream, once the producer has closed the socket.
+    func finish() {
+        finished = true
+        stop()
+        receiver?.resume(returning: nil)
+        receiver = nil
+    }
+}
+
+/// Cancels the producer when the stream that holds it is dropped (an unfolding stream reports no termination).
+private final class CancelOnDeinit: Sendable {
+    private let task: Task<Void, Never>
+
+    init(_ task: Task<Void, Never>) { self.task = task }
+
+    deinit { task.cancel() }
+}
+
 /// fMP4/MSE live WebSocket client speaking go2rtc's MSE protocol over ``VerifiedConnection``.
 public final class MSEClient: Sendable {
     public static let mseCodecs: String = "avc1.640029,avc1.64002A,avc1.640033,hvc1.1.6.L153.B0"
@@ -81,6 +151,11 @@ public final class MSEClient: Sendable {
     /// AC-304's reconnect time.
     public static let defaultStartupTimeout: Duration = .seconds(12)
     public static let backoffSchedule: [Double] = [0.25, 0.5, 1.0, 2.0]
+    /// For the two writes nothing else bounds: the first message and the close frame.
+    static let sendTimeout: Duration = .seconds(2)
+
+    /// The configured limit, for ``defaultOpener``: an opener's signature does not carry it.
+    @TaskLocal private static var openerMaximumMessageSize: Int?
 
     private let connection: VerifiedConnection
     private let config: MSEClientConfig
@@ -142,13 +217,20 @@ public final class MSEClient: Sendable {
     ) async throws -> any MSEWebSocketSession {
         // The framing is shared with the playback socket (LoopbackWebSocketSession.swift). Hello plus upgrade get
         // 5 s, so a listener that never answers cannot hang a tile.
-        try await LoopbackWebSocketSession.open(
-            connection: connection,
-            path: path,
-            cookie: cookie,
-            maximumMessageSize: defaultMaximumMessageSize,
-            timeout: .seconds(5)
-        )
+        do {
+            return try await LoopbackWebSocketSession.open(
+                connection: connection,
+                path: path,
+                cookie: cookie,
+                maximumMessageSize: openerMaximumMessageSize ?? defaultMaximumMessageSize,
+                timeout: .seconds(5)
+            )
+        } catch let rejected as WebSocketUpgradeRejected {
+            if [401, 403, 500, 503].contains(rejected.status) {
+                throw MSEUpgradeRefused(status: rejected.status)
+            }
+            throw rejected.underlying
+        }
     }
 
     public func streamPath() -> String {
@@ -158,7 +240,7 @@ public final class MSEClient: Sendable {
         return "/ws?src=\(encoded)"
     }
 
-    /// Ends the current event stream and closes its socket.
+    /// Ends the current ``events()`` stream and closes its socket.
     public func cancel() {
         runner.withLock { task in
             task?.cancel()
@@ -166,41 +248,66 @@ public final class MSEClient: Sendable {
         }
     }
 
-    /// Connects, and keeps reconnecting with a fresh hello after a stall, a dropped socket or a close other
-    /// than 1000. Only `.failed` (the listener did not prove itself) and, without
-    /// `reconnectOnNormalClose`, a 1000 end the stream. One stream at a time: a second call ends the first.
+    /// ``run(_:)`` as a stream. The socket is read only as fast as the stream is consumed. One stream at a
+    /// time: a second call ends the first.
     public func events() -> AsyncStream<MSEClientEvent> {
-        AsyncStream { continuation in
-            let task = Task { [weak self] in
-                await self?.run(continuation)
-                continuation.finish()
+        let handoff = EventHandoff()
+        let task = Task { [weak self] in
+            await withTaskCancellationHandler {
+                await self?.run { await handoff.send($0) }
+                await handoff.finish()
+            } onCancel: {
+                Task { await handoff.stop() }
             }
-            runner.withLock { current in
-                current?.cancel()
-                current = task
-            }
-            continuation.onTermination = { _ in task.cancel() }
         }
+        runner.withLock { current in
+            current?.cancel()
+            current = task
+        }
+        let lease = CancelOnDeinit(task)
+        return AsyncStream(unfolding: {
+            _ = lease
+            return await handoff.next()
+        }, onCancel: {
+            task.cancel()
+        })
     }
 
-    private func run(_ out: AsyncStream<MSEClientEvent>.Continuation) async {
+    /// Connects in the caller's task and keeps reconnecting, each time with a fresh hello, until that task is
+    /// cancelled or the answer is final: a failed proof, a 4401 or an HTTP 401/403 (and, without
+    /// `reconnectOnNormalClose`, a 1000).
+    ///
+    /// The next socket read waits until `deliver` returns. If it throws, the connection's data is rejected:
+    /// the socket is closed and reopened with back-off.
+    public func run(_ deliver: (MSEClientEvent) async throws -> Void) async {
         var attempt = 0
         while !Task.isCancelled {
             do {
-                let session = try await opener(connection, streamPath(), config.cookie)
-                let again = await serve(session, attempt: &attempt, out: out)
+                let session = try await Self.$openerMaximumMessageSize.withValue(config.maximumMessageSize) {
+                    try await opener(connection, streamPath(), config.cookie)
+                }
+                let again: Bool
+                do {
+                    again = try await serve(session, attempt: &attempt, deliver)
+                } catch {
+                    again = true
+                }
                 await session.close()
                 guard again else { return }
-            } catch is WebSocketUpgradeRefused {
-                out.yield(.closed(code: 1008, action: .protocolError))
-            } catch let error as VerifiedConnectionError {
-                switch error {
-                case .unverified, .invalidRequest:
-                    // Never retried with credentials on this listener (AC-029).
-                    if !Task.isCancelled { out.yield(.failed(error.description)) }
+            } catch let refused as MSEUpgradeRefused {
+                if refused.status == 401 {
+                    try? await deliver(.closed(code: 4401, action: .authRequired))
                     return
-                case .connectionClosed, .timeout:
-                    break
+                }
+                if refused.status == 403 {
+                    try? await deliver(.failed("The video engine refused this stream (HTTP 403)"))
+                    return
+                }
+            } catch let error as VerifiedConnectionError {
+                // A wrong answer is never retried (AC-029). No answer at all is, with a new hello.
+                if error.isFinal {
+                    if !Task.isCancelled { try? await deliver(.failed(error.description)) }
+                    return
                 }
             } catch {
                 // A transport error after a good hello: the next attempt proves the listener again.
@@ -208,7 +315,7 @@ public final class MSEClient: Sendable {
 
             if Task.isCancelled { return }
             let delay = Self.backoffDelay(attempt: attempt)
-            out.yield(.reconnecting(attempt: attempt, delay: delay))
+            try? await deliver(.reconnecting(attempt: attempt, delay: delay))
             attempt += 1
             do {
                 try await sleeper(delay)
@@ -222,12 +329,12 @@ public final class MSEClient: Sendable {
     private func serve(
         _ session: any MSEWebSocketSession,
         attempt: inout Int,
-        out: AsyncStream<MSEClientEvent>.Continuation
-    ) async -> Bool {
+        _ deliver: (MSEClientEvent) async throws -> Void
+    ) async throws -> Bool {
         do {
-            try await session.sendText(Self.initialMessage)
+            try await Self.withDeadline(Self.sendTimeout) { try await session.sendText(Self.initialMessage) }
         } catch {
-            return !Task.isCancelled
+            return true
         }
 
         // AC-301: go2rtc sends the init segment at once and media only from the next keyframe, which can be
@@ -242,33 +349,39 @@ public final class MSEClient: Sendable {
             do {
                 message = try await Self.receive(from: session, until: deadline)
             } catch {
-                return !Task.isCancelled
-            }
-            guard let message else {
-                out.yield(.stalled)
                 return true
             }
+            guard let message else {
+                try await deliver(.stalled)
+                return true
+            }
+            let received = clock.now
             switch message {
             case let .text(text):
                 if let event = Self.parseServerText(text) {
-                    out.yield(event)
+                    try await deliver(event)
                 }
             case let .binary(data):
                 guard data.count <= config.maximumMessageSize else {
-                    out.yield(.closed(code: 1009, action: .protocolError))
+                    try await deliver(.closed(code: 1009, action: .protocolError))
                     return true
                 }
+                try await deliver(.fragment(data))
                 if hasMedia || !Self.isInitSegment(data) {
                     hasMedia = true
+                    // Only media the consumer accepted resets the back-off.
                     attempt = 0
                     deadline = clock.now + config.stallTimeout
+                    continue
                 }
-                out.yield(.fragment(data))
             case let .closed(code, _):
                 let action = Self.classifyClose(code: code)
-                out.yield(.closed(code: code, action: action))
+                try await deliver(.closed(code: code, action: action))
+                if action == .authRequired { return false }
                 return action != .stopped || config.reconnectOnNormalClose
             }
+            // The time the consumer took is not silence from the camera.
+            deadline += received.duration(to: clock.now)
         }
         return false
     }
@@ -292,6 +405,25 @@ public final class MSEClient: Sendable {
             }
             defer { group.cancelAll() }
             return try await group.next() ?? nil
+        }
+    }
+
+    /// Runs `operation`, cancelling it and throwing `.timeout` after `limit`.
+    static func withDeadline<T: Sendable>(
+        _ limit: Duration,
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: limit)
+                throw VerifiedConnectionError.timeout
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw VerifiedConnectionError.connectionClosed
+            }
+            return first
         }
     }
 }

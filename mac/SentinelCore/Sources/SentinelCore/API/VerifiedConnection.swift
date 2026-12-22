@@ -63,6 +63,21 @@ public enum VerifiedConnectionError: Error, Equatable, Sendable, CustomStringCon
     }
 }
 
+extension VerifiedConnectionError {
+    /// Starts the `reason` of an `.unverified` whose hello got no answer (refused, dropped or silent).
+    static let unansweredPrefix = "no answer to the hello: "
+
+    /// Whether trying again cannot help: a listener that answered wrongly, or a request that is itself invalid.
+    /// An unanswered hello wrote no credential and may be retried with a new one.
+    var isFinal: Bool {
+        switch self {
+        case let .unverified(_, reason): return !reason.hasPrefix(Self.unansweredPrefix)
+        case .invalidRequest: return true
+        case .connectionClosed, .timeout: return false
+        }
+    }
+}
+
 /// Production ``LoopbackTransport`` backed by `Network.NWConnection` over plain TCP
 /// with `preferNoProxies = true`.
 public final class NWLoopbackTransport: LoopbackTransport, @unchecked Sendable {
@@ -522,13 +537,19 @@ public final class VerifiedConnection: Sendable {
             }
         } catch let err as VerifiedConnectionError {
             await transport.close()
-            if case .unverified = err {
+            switch err {
+            case .unverified:
                 throw err
+            case .invalidRequest:
+                throw VerifiedConnectionError.unverified(port: port, reason: err.description)
+            case .connectionClosed, .timeout:
+                throw VerifiedConnectionError.unverified(
+                    port: port, reason: VerifiedConnectionError.unansweredPrefix + err.description)
             }
-            throw VerifiedConnectionError.unverified(port: port, reason: err.description)
         } catch {
             await transport.close()
-            throw VerifiedConnectionError.unverified(port: port, reason: String(describing: error))
+            throw VerifiedConnectionError.unverified(
+                port: port, reason: VerifiedConnectionError.unansweredPrefix + String(describing: error))
         }
 
         return transport
@@ -575,7 +596,8 @@ public final class VerifiedConnection: Sendable {
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
-                throw VerifiedConnectionError.unverified(port: self.port, reason: "hello timed out")
+                throw VerifiedConnectionError.unverified(
+                    port: self.port, reason: VerifiedConnectionError.unansweredPrefix + "timed out")
             }
             guard try await group.next() != nil else {
                 group.cancelAll()

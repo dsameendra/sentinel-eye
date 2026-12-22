@@ -172,7 +172,7 @@ private let malformedFragmentCases: [(Data, String)] = {
     cases.append((box("tfdt"), "tfdt too short"))
     cases.append((box("tfdt", be32(0)), "tfdt v0 too short"))
     cases.append((box("tfdt", be32(0x0100_0000) + be32(0)), "tfdt v1 too short"))
-    cases.append((tfhd(size: 0) + box("trun", be32(0) + be32(.max)), "empty sample"))
+    cases.append((tfhd(size: 0) + box("trun", be32(0) + be32(1)), "empty sample"))
     return cases
 }()
 

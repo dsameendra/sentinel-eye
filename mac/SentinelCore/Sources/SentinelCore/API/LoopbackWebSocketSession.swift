@@ -4,8 +4,12 @@
 import Foundation
 import Security
 
-/// The verified listener refused the upgrade (HTTP 403): what the backend sends for a close before accept (W-005).
-struct WebSocketUpgradeRefused: Error {}
+/// The verified listener answered the upgrade with something other than a valid 101. The backend's close before
+/// accept is an HTTP 403 (W-005); what a status means is each client's rule.
+struct WebSocketUpgradeRejected: Error {
+    let status: Int
+    let underlying: any Error
+}
 
 /// Proof of life for a ping watchdog. Silence only counts while the reader is waiting for bytes: a reader parked
 /// by backpressure has the pong queued behind frames it has not read, which says nothing about the server.
@@ -65,23 +69,11 @@ actor LoopbackWebSocketSession: MSEWebSocketSession {
         liveness: SocketLiveness? = nil
     ) async throws -> LoopbackWebSocketSession {
         let socket = LoopbackWebSocket(connection: connection)
-        let upgraded = try await withThrowingTaskGroup(of: LoopbackWebSocket.Upgrade.self) { group in
-            group.addTask { try await socket.upgrade(path: path, cookie: cookie) }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                throw VerifiedConnectionError.timeout
-            }
-            defer { group.cancelAll() }
-            guard let first = try await group.next() else {
-                throw VerifiedConnectionError.connectionClosed
-            }
-            return first
+        let upgraded = try await MSEClient.withDeadline(timeout) {
+            try await socket.upgrade(path: path, cookie: cookie)
         }
 
         do {
-            if upgraded.response.status == 403 {
-                throw WebSocketUpgradeRefused()
-            }
             try LoopbackWebSocket.validateUpgradeResponse(
                 upgraded.response,
                 wsKey: upgraded.wsKey,
@@ -89,7 +81,7 @@ actor LoopbackWebSocketSession: MSEWebSocketSession {
             )
         } catch {
             await upgraded.transport.close()
-            throw error
+            throw WebSocketUpgradeRejected(status: upgraded.response.status, underlying: error)
         }
         return LoopbackWebSocketSession(
             transport: upgraded.transport,
@@ -120,19 +112,23 @@ actor LoopbackWebSocketSession: MSEWebSocketSession {
             guard let frame = try await readNextFrame() else {
                 return .closed(code: 1006, reason: "unexpected eof")
             }
+            // RFC 6455 5.4 and 5.5: control frames are short and whole; a message's frames are not interleaved.
             if frame.opcode >= 0x8, !frame.fin || frame.payload.count > Self.maxControlPayload {
-                return .closed(code: 1002, reason: "invalid control frame")
+                return await reject(1002, "fragmented or oversized control frame")
+            }
+            if frame.opcode == 0x1 || frame.opcode == 0x2, fragmentedOpcode != nil {
+                return await reject(1002, "new data frame inside a fragmented message")
             }
 
             switch frame.opcode {
             case 0x0: // continuation
                 guard let baseOpcode = fragmentedOpcode else {
-                    return .closed(code: 1002, reason: "unexpected continuation frame")
+                    return await reject(1002, "unexpected continuation frame")
                 }
                 fragments += 1
                 guard fragmentedPayload.count + frame.payload.count <= maximumMessageSize,
                       fragments <= Self.maxFragments else {
-                    return .closed(code: 1009, reason: "message too large")
+                    return await reject(1009, "message too large")
                 }
                 fragmentedPayload.append(frame.payload)
                 if frame.fin {
@@ -161,15 +157,14 @@ actor LoopbackWebSocketSession: MSEWebSocketSession {
                     code = (UInt16(frame.payload[b]) << 8) | UInt16(frame.payload[b + 1])
                     reason = String(decoding: frame.payload[(b + 2)...], as: UTF8.self)
                 }
-                closed = true
-                try? await sendFrame(opcode: 0x8, payload: Data(frame.payload.prefix(2)))
+                await sendClose(Data(frame.payload.prefix(2)))
                 return .closed(code: code, reason: reason)
             case 0x9: // ping
                 try await sendFrame(opcode: 0xA, payload: frame.payload)
             case 0xA: // pong
                 continue
             default:
-                return .closed(code: 1002, reason: "unsupported opcode \(frame.opcode)")
+                return await reject(1002, "unsupported opcode \(frame.opcode)")
             }
         }
         return .closed(code: 1000, reason: "closed")
@@ -178,10 +173,23 @@ actor LoopbackWebSocketSession: MSEWebSocketSession {
     /// Always releases the socket, also after the peer closed first.
     func close() async {
         if !closed {
-            closed = true
-            try? await sendFrame(opcode: 0x8, payload: Data([0x03, 0xE8]))
+            await sendClose(Data([0x03, 0xE8]))
         }
         await transport.close()
+    }
+
+    /// Ends the session over a protocol violation.
+    private func reject(_ code: UInt16, _ reason: String) async -> MSEWireMessage {
+        await sendClose(Data([UInt8(code >> 8), UInt8(code & 0xFF)]))
+        return .closed(code: code, reason: reason)
+    }
+
+    /// Bounded: a peer that stopped reading must not hold the close.
+    private func sendClose(_ payload: Data) async {
+        closed = true
+        try? await MSEClient.withDeadline(MSEClient.sendTimeout) {
+            try await self.sendFrame(opcode: 0x8, payload: payload)
+        }
     }
 
     private struct RawWSFrame {

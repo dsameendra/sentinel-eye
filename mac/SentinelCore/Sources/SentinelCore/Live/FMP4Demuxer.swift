@@ -120,6 +120,8 @@ public enum FMP4Event: Equatable, Sendable {
 /// Streaming fragmented MP4 (fMP4) demuxer backed by ``BoxBuffer``.
 public struct FMP4Demuxer: Sendable {
     private static let nonSyncSampleFlag: UInt32 = 0x0001_0000
+    /// go2rtc sends one sample per fragment; the cap stops a small `trun` from sizing a huge array.
+    private static let maxSamplesPerFragment = 1024
 
     private var boxBuffer: BoxBuffer
     private var pendingMoof: RawBox?
@@ -290,6 +292,10 @@ public struct FMP4Demuxer: Sendable {
         }
 
         let timescale = mdhdTimescale != 0 ? mdhdTimescale : mvhdTimescale
+        // CMTime's timescale is a positive Int32.
+        guard timescale > 0, timescale <= UInt32(Int32.max) else {
+            throw FMP4DemuxError.malformedBox("invalid timescale")
+        }
         return FMP4Config(
             codec: codec,
             sampleEntryType: entryType,
@@ -440,6 +446,8 @@ public struct FMP4Demuxer: Sendable {
         let mdatBase = mdatPayload.startIndex
         // Outside the loops: a run without data_offset continues where the previous run ended.
         var mdatOffset = 0
+        // All runs together may not copy more than the mdat holds, so runs cannot overlap.
+        var sampleBytes = 0
 
         for child in moofChildren where child.type == "traf" {
             let trafChildren = try childBoxes(of: child.payload)
@@ -501,8 +509,10 @@ public struct FMP4Demuxer: Sendable {
                 let hasCTSOffset = (flags & 0x000800) != 0
 
                 let perEntryBytes = (hasDuration ? 4 : 0) + (hasSize ? 4 : 0) + (hasFlags ? 4 : 0) + (hasCTSOffset ? 4 : 0)
-                let (entriesBytes, entriesOverflow) = UInt64(sampleCount).multipliedReportingOverflow(by: UInt64(perEntryBytes))
-                guard !entriesOverflow, entriesBytes <= UInt64(p.count - cursor) else {
+                guard Int(sampleCount) <= Self.maxSamplesPerFragment - samples.count else {
+                    throw FMP4DemuxError.malformedBox("too many samples in fragment")
+                }
+                guard Int(sampleCount) * perEntryBytes <= p.count - cursor else {
                     throw FMP4DemuxError.malformedBox("trun sample entries exceed box size")
                 }
 
@@ -549,6 +559,10 @@ public struct FMP4Demuxer: Sendable {
                     let remainingBytes = mdatPayload.count - mdatOffset
                     guard UInt64(size) <= UInt64(remainingBytes) else {
                         throw FMP4DemuxError.malformedBox("sample payload exceeds mdat bounds")
+                    }
+                    sampleBytes += Int(size)
+                    guard sampleBytes <= mdatPayload.count else {
+                        throw FMP4DemuxError.malformedBox("samples exceed mdat payload")
                     }
                     let sampleEnd = mdatOffset + Int(size)
                     let sampleData = Data(mdatPayload[(mdatBase + mdatOffset)..<(mdatBase + sampleEnd)])
