@@ -1,19 +1,21 @@
 # web/ files allowed to differ from main: the approved web fixes U-80, U-81, U-82 and U-83 (PLAN section 1.12).
-# Read by check_no_web.sh (AC-909). One repo-relative path per line (e.g. web/js/example.js).
-# Blank lines and lines starting with '#' are ignored.
-web/css/app.css
-web/index.html
-web/js/events.js
-web/js/live.js
-web/js/main.js
-# A comment-only correction that goes with U-80 (the FEED.maxBytes description).
-web/js/masterclock.js
-web/js/playback.js
-web/js/pwa.js
-web/js/security.js
-web/js/settings.js
-web/js/ui.js
-web/js/wcplayer.js
-web/login.html
-web/pair.html
-web/sw.js
+# Read by check_no_web.sh (AC-909). One "<git hash-object>  <path>" per line, two spaces, path repo-relative.
+# Blank lines and lines starting with '#' are ignored. A listed file passes only with that exact content, so a
+# reviewed change to one of them updates its line:
+#   git diff --name-only main -- web/ | while read -r f; do echo "$(git hash-object -- "$f")  $f"; done
+# web/js/masterclock.js carries only a comment correction that goes with U-80.
+ea701f930a25a84647b45425d5a05e958f672a3a  web/css/app.css
+74fc6b6389ca5eff982907c4c28d182f35be10eb  web/index.html
+098c395b6ac26508bf9fcabbadfb8402d8e9c9d7  web/js/events.js
+8a986e6ee5fa6d95427246c7879721e207c7b6a4  web/js/live.js
+1678a0b584ecfe98a2641f6aba7b039587d07a2c  web/js/main.js
+f64ad994ccfd64c2a93773efd2ea840d2b91857c  web/js/masterclock.js
+45e116af164a538d471002378be0bbee09ca415a  web/js/playback.js
+a3a7b5efb356128356956d5435f3ddd9cf144532  web/js/pwa.js
+0f5bc4e5106f9185e72f6ac3d40e19c4ce51f235  web/js/security.js
+b0b9f9603673b0cb44a90e033d5a7a7ff1966b4c  web/js/settings.js
+42dffbd7e029c730b47f68944ced3e9a6ad8435b  web/js/ui.js
+fb7e31f3cc21638aac41076383bee29cfc79fd40  web/js/wcplayer.js
+1042098bad53e75b71b1d649f3448664bf32521d  web/login.html
+2276ee261deffba526f5459860e7cbee482c34e0  web/pair.html
+9b1965b0ce9daa1ef3ea26fa322843ac99d79cf0  web/sw.js

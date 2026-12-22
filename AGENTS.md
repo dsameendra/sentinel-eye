@@ -89,7 +89,7 @@ Also run the suites for the area you touched. None of them needs a recorder:
 | Codec strings | `node tools/test_codecs.mjs` |
 | Skip empty / previous-next event | `node tools/test_eventspans.mjs` |
 | Playback master clock (frame choice, buffering) | `node tools/test_masterclock.mjs` |
-| Playback player buffer limits | `node tools/test_wcplayer_feed.mjs` |
+| Playback player buffer limits | `node tools/test_wcplayer_feed.mjs`, `node tools/test_wcplayer_bounds.mjs` |
 | Playback keys (number-row jumps) | `node tools/test_playback_keys.mjs` |
 | App start with the server unreachable (Node 22.15+) | `node tools/test_main_failclosed.mjs` |
 | Shortcut list, permission-aware actions, settings inputs (Node 22.15+) | `node tools/test_web_bfixes.mjs` |
@@ -212,7 +212,7 @@ user asks.
 - **Events search** pages newest first by `(start_utc, id)`; look forward with `order=asc` (a newest-first
   capped fetch drops the rows nearest a playhead). Keep the response a bare array — timeline, Live, the bell
   and Events all read it.
-- **Shell revision:** currently `adaptive-v40` (kept in sync across `web/sw.js`, `web/css/app.css`,
+- **Shell revision:** currently `adaptive-v41` (kept in sync across `web/sw.js`, `web/css/app.css`,
   `tools/test_shell_update.mjs`, and `README.md`).
 
 ## Commits and pull requests

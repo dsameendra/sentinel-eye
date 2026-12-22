@@ -294,7 +294,8 @@ four; stepped down at once if the recorder answers 453) and drops to twice the p
 ahead. What arrives is kept encoded (~5 KB a frame): up to ~14 s of playing time ahead of `T` — then the recorder's
 feed is paused (RTSP PAUSE, kept alive, resumed with `PLAY npt=now-`: real back-pressure, nothing is ever dropped;
 a consumer that stops reading for 5 s gets its feed paused for it) — and a minute behind it for stepping back (at most 48 MB). The 48 MB limit that pauses the feed counts only the
-bytes ahead of `T`, so footage kept behind it cannot stall high-bitrate panes. Only
+bytes ahead of `T`, so footage kept behind it cannot stall high-bitrate panes. A pane whose recording the browser
+cannot decode closes its recorder session and stores nothing more. Only
 a few frames around `T` are decoded at once (6–48 ahead by speed, 12 behind); open `VideoFrame`s stay around 20 a
 pane. All panes in a recording gap: `T` jumps to the first footage after it. A pane whose labels are approximate
 (`anchor`, 2.4) is placed on the clock by those labels — it can be up to a keyframe interval off the others, and its

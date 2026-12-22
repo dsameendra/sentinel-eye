@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Fails if any source file under <repo_root>/mac/ imports WebKit or references WKWebView.
 # When run on a git repo root with main or origin/main available, also ensures nothing under web/ differs from it,
-# except the repo-relative paths listed in <repo_root>/mac/build/web_diff_allowlist.txt.
+# except files pinned in <repo_root>/mac/build/web_diff_allowlist.txt: `<git hash-object>  <path>`, so a listed file
+# passes only with exactly the reviewed content.
 #
 # Usage: bash mac/build/check_no_web.sh [repo_root]
 
@@ -42,9 +43,17 @@ if [[ -d "$ROOT/.git" || -f "$ROOT/.git" ]]; then
     WEB_DIFF="$(git -C "$ROOT" diff --name-only "$BASE_REF" -- web/ || true)"
     ALLOWLIST_FILE="$ROOT/mac/build/web_diff_allowlist.txt"
     if [[ -n "$WEB_DIFF" && -f "$ALLOWLIST_FILE" ]]; then
-      # Entries are whole paths: trim each line, drop blanks and comments, then remove exact matches from the diff.
+      # An entry is a whole line, "<hash>  <path>": trim each line and drop blanks and comments. A changed, deleted or
+      # unlisted file has no matching entry and stays in the diff.
       ALLOWED="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d' "$ALLOWLIST_FILE")"
-      WEB_DIFF="$(grep -Fxv -e "$ALLOWED" <<<"$WEB_DIFF" || true)"
+      UNAPPROVED=""
+      while IFS= read -r path; do
+        HASH="$(git -C "$ROOT" hash-object -- "$path" 2>/dev/null || true)"
+        if [[ -z "$HASH" ]] || ! grep -Fxq -- "$HASH  $path" <<<"$ALLOWED"; then
+          UNAPPROVED+="$path"$'\n'
+        fi
+      done <<<"$WEB_DIFF"
+      WEB_DIFF="${UNAPPROVED%$'\n'}"
     fi
     if [[ -n "$WEB_DIFF" ]]; then
       echo "check_no_web: unexpected changes under web/ relative to $BASE_REF:" >&2

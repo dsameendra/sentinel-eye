@@ -164,6 +164,8 @@ export class WCPlayer {
     const fail = (why) => {
       if (dec !== this.decoder) return;
       this._cfg = 'failed';
+      // Nothing will ever be decoded, so nothing could be evicted: end the recorder session and stop storing.
+      this.disconnectSocket(true);
       this._setState('error');
       this.opts.onError?.(why);
     };
@@ -476,7 +478,7 @@ export class WCPlayer {
    * (the caller then asks the recorder with seek()). Leaves the player paused there. */
   showTime(absTime) {
     const n = this.dispT.length;
-    if (!n || absTime < this.dispT[0] - 0.25 || absTime > this.dispT[n - 1] + 0.25) return false;
+    if (!n || this._cfg === 'failed' || absTime < this.dispT[0] - 0.25 || absTime > this.dispT[n - 1] + 0.25) return false;
     this.clock.pause();
     this.clock.seek(absTime);
     this._setState('paused');
@@ -521,8 +523,10 @@ export class WCPlayer {
     return out;
   }
 
-  /** Seek within the open session (instant replay): the buffer is replaced by footage from `iso`. */
+  /** Seek within the open session (instant replay): the buffer is replaced by footage from `iso`. A session that has
+   * ended (the recording couldn't be decoded, or the server closed it) is opened again there. */
   seek(iso, scale) {
+    if (!this.ws) { this._connectFresh(this.channel, iso, this._maxSpeed()); return; }
     this._reset();
     this._setupDecoder();
     this.feed.scale = this._maxSpeed();
