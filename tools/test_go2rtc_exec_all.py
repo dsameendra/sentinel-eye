@@ -49,6 +49,8 @@ def child(mode):
     import contextlib
     import io
     import logging
+    import hwaccel
+    hwaccel._current = ("cpu", None)   # never detect(): that would spawn ffmpeg
     import go2rtc
     from settings import Channel, Connection, Settings
 
@@ -92,16 +94,18 @@ def child(mode):
         logging.getLogger().addHandler(H())
         logging.getLogger().setLevel(1)
         err = streams = rendered = rtsp = None
+        said = None
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
             try:
                 streams = go2rtc.desired_streams(settings())
                 rendered = go2rtc.render_config(settings())
+                said = [buf.getvalue(), list(recs)]   # before the unencrypted control below
                 rtsp = go2rtc.desired_streams(settings(encrypted=False))
             except Exception as e:   # noqa: BLE001
                 err = type(e).__name__
         out = {"err": err, "streams": sorted(streams) if streams is not None else None, "rendered": rendered,
                "rtsp": {k: str(v).split("://")[0] for k, v in (rtsp or {}).items()},
-               "printed": buf.getvalue(), "logged": "\n".join(recs)}
+               "printed": said[0] if said else None, "logged": said[1] if said else None}
     print("RESULT:" + json.dumps(out))
 
 
@@ -199,9 +203,11 @@ def run(scratch):
         check(f"unset: {kind} in the {pos} path: desired_streams omits the channels' streams, no exception",
               r is not None and r["err"] is None and r["streams"] == [], r or out[-300:])
         ran = r is not None and r["err"] is None
-        check(f"unset: {kind} in the {pos} path: nothing printed, logged or rendered contains the path",
-              ran and "LEAKTOKEN9" not in r["printed"] + r["logged"] + r["rendered"] and "streams: {}" in r["rendered"],
-              (r["printed"] + r["logged"] + (r["rendered"] or ""))[-200:] if r else out[-200:])
+        check(f"unset: {kind} in the {pos} path: nothing is printed or logged at all",
+              ran and r["printed"] == "" and r["logged"] == [], (r["printed"], r["logged"]) if r else out[-200:])
+        check(f"unset: {kind} in the {pos} path: the rendered config has no streams and not the path",
+              ran and "streams: {}" in r["rendered"] and "LEAKTOKEN9" not in r["rendered"],
+              r["rendered"][-200:] if ran else out[-200:])
         if kind == "hash":
             check(f"control: {kind} in the {pos} path: an unencrypted recorder keeps all its streams",
                   ran and set(r["rtsp"]) == {f"{c}_{n}" for c in ("c1", "c2") for n in ("sub", "main", "main_h264")}

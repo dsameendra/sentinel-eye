@@ -3,7 +3,7 @@
 go2rtc splits an `exec:` source on whitespace with a shell-style splitter (no shell runs it), so the Mac app's data
 dir (`Application Support`) breaks the unquoted string. With or without SENTINEL_APP_SECRET (U-87), source_for wraps
 sys.executable, RELAY and SETTINGS_FILE in double quotes only when the path contains whitespace; a path containing
-`"` or a newline raises ValueError, and desired_streams then omits that stream and logs without the path.
+`"` or a newline raises ValueError, and desired_streams then omits that stream and logs nothing.
 
    .venv/bin/python3 tools/test_go2rtc_exec.py
 
