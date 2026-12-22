@@ -95,6 +95,9 @@ Also run the suites for the area you touched. None of them needs a recorder:
 | Security headers / CSP | `.venv/bin/python3 tools/test_security_headers.py` |
 | Encoder selection | `.venv/bin/python3 tools/test_hwaccel.py` |
 | AI enhancer | `.venv/bin/python3 tools/test_enhance_models.py`, `tools/test_enhance_ai.py` |
+| macOS app (`mac/`) | `bash mac/build/gate.sh <label>` (checksums, Python, Swift package, app unit tests, integration) |
+| macOS app UI | `bash mac/build/ui_tests.sh` (takes over the desktop; runs against `tools/mac_ui_stub.py`) |
+| macOS app start/stop, no orphans | `LIFECYCLE_APP=<built SentinelEye.app> bash mac/build/test_lifecycle.sh` |
 | Docker | `tools/test_docker_image.sh`, `tools/test_docker_compose.sh` |
 
 CI runs every `tools/test_*.py` except `test_m0.py`, and the node suites listed in `.github/workflows/ci.yml`
