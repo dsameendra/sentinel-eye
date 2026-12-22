@@ -34,6 +34,8 @@ public enum FMP4DemuxError: Error, Equatable, Sendable {
 public struct BoxBuffer: Sendable {
     public static let defaultMaxBoxSize: Int = 64 * 1024 * 1024
     public static let defaultMaxBufferedBytes: Int = 64 * 1024 * 1024
+    /// Per push, and per container for child boxes: 8-byte boxes would otherwise cost many times their size.
+    static let maxBoxes = 1024
 
     public let maxBoxSize: Int
     public let maxBufferedBytes: Int
@@ -67,6 +69,10 @@ public struct BoxBuffer: Sendable {
             guard remaining >= header.totalSize else { break }
 
             let boxEnd = cursor + header.totalSize
+            // A moof is emitted with its mdat, so it needs room for both.
+            guard emitted.count + (header.type == "moof" ? 2 : 1) <= Self.maxBoxes else {
+                throw FMP4DemuxError.malformedBox("too many boxes in one push")
+            }
 
             if header.type == "moof" {
                 let afterMoof = totalBuffered - boxEnd

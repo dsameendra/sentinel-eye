@@ -45,13 +45,16 @@ public typealias LoopbackTransportFactory = @Sendable (
 /// Errors thrown by ``VerifiedConnection``, ``LoopbackHTTP``, and ``LoopbackWebSocket``.
 public enum VerifiedConnectionError: Error, Equatable, Sendable, CustomStringConvertible {
     case unverified(port: UInt16, reason: String)
+    /// The hello got no answer (refused, dropped or silent). No credential was written, so a fresh hello may
+    /// be tried; an answer that does not verify is `.unverified`.
+    case unanswered(port: UInt16, reason: String)
     case connectionClosed
     case invalidRequest(String)
     case timeout
 
     public var description: String {
         switch self {
-        case let .unverified(port, _):
+        case let .unverified(port, _), let .unanswered(port, _):
             return "This isn't the Sentinel Eye video engine on port \(port)"
         case .connectionClosed:
             return "The connection to the Sentinel Eye video engine was closed"
@@ -64,16 +67,11 @@ public enum VerifiedConnectionError: Error, Equatable, Sendable, CustomStringCon
 }
 
 extension VerifiedConnectionError {
-    /// Starts the `reason` of an `.unverified` whose hello got no answer (refused, dropped or silent).
-    static let unansweredPrefix = "no answer to the hello: "
-
     /// Whether trying again cannot help: a listener that answered wrongly, or a request that is itself invalid.
-    /// An unanswered hello wrote no credential and may be retried with a new one.
     var isFinal: Bool {
         switch self {
-        case let .unverified(_, reason): return !reason.hasPrefix(Self.unansweredPrefix)
-        case .invalidRequest: return true
-        case .connectionClosed, .timeout: return false
+        case .unverified, .invalidRequest: return true
+        case .unanswered, .connectionClosed, .timeout: return false
         }
     }
 }
@@ -495,8 +493,8 @@ public final class VerifiedConnection: Sendable {
     /// - Always runs loopback-host check and `ownership.verify(port:expected:)` when configured.
     /// - Reuses an already-verified `.ready` connection for HTTP keep-alive.
     /// - Always opens a fresh connection and performs a fresh `p=ws` hello for WebSocket upgrades.
-    /// - Closes the transport and throws `.unverified(port:reason:)` on any failure without
-    ///   writing any credential bytes.
+    /// - Closes the transport on any hello failure without writing any credential bytes, and throws
+    ///   `.unverified` for a wrong answer or `.unanswered` for none.
     public func verifyForRequest(purpose: HelloProof.Purpose = .http) async throws -> any LoopbackTransport {
         await state.acquire()
         do {
@@ -538,18 +536,16 @@ public final class VerifiedConnection: Sendable {
         } catch let err as VerifiedConnectionError {
             await transport.close()
             switch err {
-            case .unverified:
+            case .unverified, .unanswered:
                 throw err
             case .invalidRequest:
                 throw VerifiedConnectionError.unverified(port: port, reason: err.description)
             case .connectionClosed, .timeout:
-                throw VerifiedConnectionError.unverified(
-                    port: port, reason: VerifiedConnectionError.unansweredPrefix + err.description)
+                throw VerifiedConnectionError.unanswered(port: port, reason: err.description)
             }
         } catch {
             await transport.close()
-            throw VerifiedConnectionError.unverified(
-                port: port, reason: VerifiedConnectionError.unansweredPrefix + String(describing: error))
+            throw VerifiedConnectionError.unanswered(port: port, reason: String(describing: error))
         }
 
         return transport
@@ -596,8 +592,7 @@ public final class VerifiedConnection: Sendable {
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
-                throw VerifiedConnectionError.unverified(
-                    port: self.port, reason: VerifiedConnectionError.unansweredPrefix + "timed out")
+                throw VerifiedConnectionError.unanswered(port: self.port, reason: "timed out")
             }
             guard try await group.next() != nil else {
                 group.cancelAll()
