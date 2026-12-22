@@ -73,6 +73,52 @@ def _audit(request: Request, action: str, target: str = "", **detail) -> None:
     auth.audit(_actor(request), action, target, auth_api.ip_of(request), **detail)
 
 
+# Error text from the recorder side (go2rtc, the relay, the RTSP client) can name the recorder's address, its login
+# or a path override, so only admins see it as written. Everyone else sees an error only if the whole of it is one
+# of the app's own sentences, which name none of those. An unlisted sentence is hidden, never guessed at.
+_SAFE_ERRORS = re.compile("|".join([
+    re.escape(recorder_guard.MESSAGE), re.escape(psess.BANDWIDTH_MSG), re.escape(psess.BUSY_MSG),
+    # thumbnails.py
+    "Too many thumbnails are generating right now — try again shortly", "This channel has no clock calibration yet",
+    "There is no recording at that time", "No frame available at that time", "The converter could not make a thumbnail",
+    # export.py
+    r"Channel \d+ has no clock calibration yet — try again shortly",
+    "The recorder's clock isn't known yet — try again shortly", "The recorder stopped sending video",
+    r"There is no recording at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d on .*",   # ends in the camera's name, which all roles see
+    "The recorder restarted the stream mid-export — try again", r"No footage decoded for channel \d+ in that range",
+    r"Export stopped early — only got footage through [0-9T:.+-]+, requested until [0-9T:.+-]+",
+    "The server restarted before this export finished — export it again",
+]))
+_HIDDEN_ERROR = "The recorder couldn't complete this request — an administrator can see why"
+_GO2RTC_ERROR_PREFIX = re.compile(r"(?:mse|webrtc(?:/offer|/candidate)?):")
+
+
+def _error_for(p, message: str) -> str:
+    """A recorder-side error message as principal p may read it."""
+    if p.can("admin"):
+        return message
+    text = re.sub(r"^\w+: ", "", message)   # export jobs store "RuntimeError: …"
+    return text if _SAFE_ERRORS.fullmatch(text) else _HIDDEN_ERROR
+
+
+def _public_ws_frame(text: str) -> str | None:
+    """A go2rtc text frame as a non-admin may receive it (None: drop it). Only error frames are rewritten. The
+    leading "mse:" / "webrtc/offer:" stays, because the web player matches on it to fall back, and so does
+    "codecs not matched", which tile.js turns into "this browser can't play this format"."""
+    try:
+        msg = json.loads(text)
+        if msg.get("type") != "error":
+            return text
+        value = str(msg.get("value"))
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    prefix = _GO2RTC_ERROR_PREFIX.match(value)
+    # "unreachable" is the word tile.js reads as "Can't reach the camera". One wording for every other failure:
+    # telling them apart would tell a non-admin what the recorder said.
+    reason = "codecs not matched" if re.search(r"codecs? not matched", value) else "stream unreachable"
+    return json.dumps({"type": "error", "value": f"{prefix.group(0)} {reason}" if prefix else reason})
+
+
 @asynccontextmanager
 async def lifespan(app):
     engine, device = await run_in_threadpool(hwaccel.current)   # before go2rtc: its config and relays use it
@@ -91,9 +137,9 @@ async def lifespan(app):
     p.stop()
 
 
-# Why: the API docs are closed (404) when the macOS app started this backend (H-5); unset keeps FastAPI's defaults.
-_DOCS = {"docs_url": None, "redoc_url": None, "openapi_url": None} if appsecret.enabled() else {}
-app = FastAPI(title="Sentinel Eye", lifespan=lifespan, **_DOCS)
+# No /docs, /redoc or /openapi.json on any install (H-5): they are not public routes, the web UI never calls them,
+# and they list every route to whoever is signed in.
+app = FastAPI(title="Sentinel Eye", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.middleware("http")(auth_api.gate)
 
 
@@ -231,6 +277,8 @@ def get_settings(request: Request):
     if not request.state.principal.can("admin"):
         # What the live grid needs, and nothing about the recorder itself.
         d["connection"] = {"channel_zero": d["connection"]["channel_zero"], "configured": bool(current().connection.host)}
+        for ch in d["channels"]:   # path overrides are free-form and can carry a token in their query string
+            ch.update(sub_path="", main_path="", playback_path="")
     return d
 
 
@@ -539,7 +587,7 @@ async def timeline_events_csv(request: Request, channel: list[int] | None = Quer
 
 
 @app.get("/api/timeline/events/{event_id}/thumbnail")
-async def event_thumbnail(event_id: int):
+async def event_thumbnail(event_id: int, request: Request):
     """One JPEG frame near the event's midpoint (spec: represent a multi-second event by its middle, not its
     first instant), generated on demand and cached — see app/thumbnails.py. Uses a real DVR playback session
     like any other, so it's bounded by the same 4-session pool."""
@@ -564,7 +612,7 @@ async def event_thumbnail(event_id: int):
         path = await run_in_threadpool(thumbnails.get_or_generate, event, s.connection.model_dump(),
                                         ch.playback_path if ch else "", _tz_offset_min(tz))
     except Exception as e:
-        raise HTTPException(503, f"Couldn't generate a thumbnail: {e}")
+        raise HTTPException(503, f"Couldn't generate a thumbnail: {_error_for(request.state.principal, str(e))}")
     return FileResponse(path, media_type="image/jpeg", headers=cache)
 
 
@@ -736,10 +784,18 @@ async def create_export(req: ExportRequest, request: Request):
 
 
 @app.get("/api/export")
-async def export_list():
+async def export_list(request: Request):
     """Every export still known here, newest first, with queue position and progress (operator+, like
     exporting): what the Exports panel in the top bar shows, from any page and after a reload."""
-    return await run_in_threadpool(exportmod.list_jobs)
+    jobs = await run_in_threadpool(exportmod.list_jobs)
+    return [_job_for(request, j) for j in jobs]
+
+
+def _job_for(request: Request, job: dict) -> dict:
+    """An export job as this caller may read it. `job` is export's copy; the stored one keeps the full error."""
+    if job.get("error"):
+        job["error"] = _error_for(request.state.principal, job["error"])
+    return job
 
 
 @app.get("/api/export/signing-key")
@@ -763,11 +819,11 @@ async def export_cancel(job_id: str, request: Request):
 
 
 @app.get("/api/export/{job_id}")
-async def export_status(job_id: str):
+async def export_status(job_id: str, request: Request):
     job = await run_in_threadpool(exportmod.get_job, job_id)
     if job is None:
         raise HTTPException(404, "Unknown export job")
-    return job
+    return _job_for(request, job)
 
 
 @app.get("/api/export/{job_id}/download")
@@ -1058,7 +1114,7 @@ async def playback_ws(ws: WebSocket, channel: str, start: str, speed: str = "1")
                 if item is None:
                     return
                 if item[0] == "error":
-                    await ws.send_json({"type": "error", "message": item[1]})
+                    await ws.send_json({"type": "error", "message": _error_for(p, item[1])})
                     return
                 if item[0] == "feed":
                     await ws.send_json({"type": "feed", **item[1]})
@@ -1093,6 +1149,9 @@ _ws_log = logging.getLogger("sentinel.ws")
 _DISALLOWED_CAND_IPS = {"127.0.0.1", "0.0.0.0", "::", "::1"}
 _MDNS_LOCAL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local")
 _WS_MAX_CLIENT_MSG_BYTES = 64 * 1024
+_WS_SIGNALLING_TYPES = {"mse", "webrtc/offer", "webrtc/candidate"}   # what the players send
+# What may follow "typ host": browsers append these. None of them names an address (raddr/rport would).
+_CAND_EXTENSIONS = {"generation", "ufrag", "network-id", "network-cost"}
 
 
 def _parse_ws_client_message(raw_text: str) -> tuple[str, str | None]:
@@ -1113,7 +1172,7 @@ def _parse_ws_client_message(raw_text: str) -> tuple[str, str | None]:
 
     try:
         obj = json.loads(raw_text, object_pairs_hook=_hook)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):   # RecursionError: deeply nested brackets
         raise ValueError("invalid json") from None
     if type(obj) is not dict:
         raise ValueError("message must be a JSON object")
@@ -1141,7 +1200,8 @@ def _is_allowed_ice_candidate(candidate_str: str, peer_ip: str | None) -> bool:
     """Allow only UDP host ICE candidates for the connected peer's IP or a single-label .local mDNS hostname."""
     if type(candidate_str) is not str:
         return False
-    if any(ch in candidate_str for ch in ("\r", "\n", "\x00")):
+    # printable ASCII only: a tab or line break could be read as a field separator by go2rtc but not by us
+    if not (candidate_str.isascii() and candidate_str.isprintable()):
         return False
     s = candidate_str.strip()
     if s.lower().startswith("a=candidate:"):
@@ -1151,8 +1211,10 @@ def _is_allowed_ice_candidate(candidate_str: str, peer_ip: str | None) -> bool:
     else:
         return False
     parts = s.split(" ")
-    # foundation component transport priority address port typ host (no trailing extensions)
-    if len(parts) != 8:
+    # foundation component transport priority address port typ host [name value]...
+    if len(parts) < 8 or len(parts) % 2 or not all(parts):
+        return False
+    if any(name.lower() not in _CAND_EXTENSIONS for name in parts[8::2]):
         return False
     component = parts[1]
     transport = parts[2].lower()
@@ -1165,11 +1227,12 @@ def _is_allowed_ice_candidate(candidate_str: str, peer_ip: str | None) -> bool:
         return False
     if transport != "udp" or typ_kw != "typ" or cand_type != "host":
         return False
-    if not (priority_s.isascii() and priority_s.isdigit()):
+    # length first: int() raises on thousands of digits, which would take the socket down
+    if not (priority_s.isascii() and priority_s.isdigit() and len(priority_s) <= 10):
         return False
     if not 0 <= int(priority_s) <= 4294967295:
         return False
-    if not (port_s.isascii() and port_s.isdigit()):
+    if not (port_s.isascii() and port_s.isdigit() and len(port_s) <= 5):
         return False
     if not 1 <= int(port_s) <= 65535:
         return False
@@ -1202,9 +1265,12 @@ async def ws_proxy(ws: WebSocket, src: str):
         return
     await ws.accept()
     tracked = _ws_track(p, ws)
-    secret_on = appsecret.enabled()
+    # run.sh and Docker use uvicorn's defaults, which replace a loopback peer's address with whatever
+    # X-Forwarded-For says. With that header there is no address to trust, so only .local candidates pass.
+    peer_ip = ws.client.host if ws.client and "x-forwarded-for" not in ws.headers else None
+    allowed_types = _WS_SIGNALLING_TYPES
     try:
-        if secret_on:
+        if appsecret.enabled():
             g = state["go2rtc"]
             sock_path = g.socket_path() if g else None
             if not sock_path:
@@ -1212,8 +1278,8 @@ async def ws_proxy(ws: WebSocket, src: str):
             internal_src = appsecret.internal_stream_name(src)
             auth_header = g._auth_header()
             lan_on = await run_in_threadpool(go2rtc.lan_state, go2rtc.WEBRTC_HOST)
-            allowed_types = {"mse", "webrtc/offer", "webrtc/candidate"} if lan_on else {"mse"}
-            peer_ip = ws.client.host if ws.client else None
+            if not lan_on:
+                allowed_types = {"mse"}
             upstream = websockets.unix_connect(
                 sock_path,
                 f"ws://localhost/api/ws?src={quote(internal_src)}",
@@ -1237,12 +1303,6 @@ async def ws_proxy(ws: WebSocket, src: str):
                     m = await ws.receive()
                     if m["type"] == "websocket.disconnect":
                         return
-                    if not secret_on:
-                        if m.get("text") is not None:
-                            await up.send(m["text"])
-                        elif m.get("bytes") is not None:
-                            await up.send(m["bytes"])
-                        continue
                     if m.get("bytes") is not None:
                         _note_drop("binary")
                         continue
@@ -1263,6 +1323,8 @@ async def ws_proxy(ws: WebSocket, src: str):
                     if t == "webrtc/offer" and v is not None:
                         v = _strip_sdp_candidates(v)
                     elif t == "webrtc/candidate":
+                        if v == "":
+                            continue   # end of gathering: every browser sends it, so it isn't worth a warning
                         if not v or not _is_allowed_ice_candidate(v, peer_ip):
                             _note_drop("candidate")
                             continue
@@ -1271,7 +1333,10 @@ async def ws_proxy(ws: WebSocket, src: str):
             async def u2c():
                 async for m in up:
                     if isinstance(m, str):
-                        await ws.send_text(m)
+                        if not p.can("admin"):
+                            m = _public_ws_frame(m)
+                        if m is not None:
+                            await ws.send_text(m)
                     else:
                         await ws.send_bytes(m)
 

@@ -265,7 +265,7 @@ public final class MSEClient: Sendable {
     }
 
     /// Connects in the caller's task and keeps reconnecting, each time with a fresh hello, until that task is
-    /// cancelled or the answer is final: a failed proof, a 4401 or an HTTP 401/403 (and, without
+    /// cancelled or the answer is final: a failed proof, a 4401 or 4403 or an HTTP 401/403 (and, without
     /// `reconnectOnNormalClose`, a 1000).
     ///
     /// The next socket read waits until `deliver` returns. If it throws, the connection's data is rejected:
@@ -368,7 +368,7 @@ public final class MSEClient: Sendable {
             case let .closed(code, _):
                 let action = Self.classifyClose(code: code)
                 try await deliver(.closed(code: code, action: action))
-                if action == .authRequired { return false }
+                if action == .authRequired || action == .forbidden { return false }
                 return action != .stopped || config.reconnectOnNormalClose
             }
             // The time the consumer took is not silence from the camera.

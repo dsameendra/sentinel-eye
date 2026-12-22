@@ -13,6 +13,8 @@ final class WireTransport: LoopbackTransport, @unchecked Sendable {
     enum Step: Sendable {
         /// No answer to the hello, a closed connection instead of one, or a hello status other than 200.
         case silentHello, helloEOF, helloStatus(Int)
+        /// Answers the hello 200 with a proof that does not verify.
+        case badProof
         /// Accepts, then never completes the send of a frame with this first byte.
         case hungSend(UInt8)
         /// Bytes of the upgrade response; `frames` are appended to the same read as the 101 head.
@@ -56,6 +58,11 @@ final class WireTransport: LoopbackTransport, @unchecked Sendable {
                     inbound.append(Data("HTTP/1.1 \(code) Nope\r\nContent-Length: 0\r\n\r\n".utf8))
                     return
                 }
+                if case .badProof = step {
+                    let body = "{\"proof\":\"\(String(repeating: "A", count: 43))\",\"purpose\":\"ws\"}"
+                    inbound.append(Data("HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8))
+                    return
+                }
                 inbound.append(try Self.helloResponse(text, server: remoteEndpoint!, client: localEndpoint!))
             } else if text.hasPrefix("GET /ws") {
                 let key = text.components(separatedBy: "\r\n")
@@ -78,7 +85,7 @@ final class WireTransport: LoopbackTransport, @unchecked Sendable {
                     eofWhenDrained = true
                 case .hungSend:
                     inbound.append(head(accept))
-                case .silentHello, .helloEOF, .helloStatus:
+                case .silentHello, .helloEOF, .helloStatus, .badProof:
                     break
                 }
             }
@@ -232,12 +239,11 @@ struct MSEClientWireTests {
         #expect(transport.state == .cancelled)
     }
 
-    @Test("500, 503, EOF on upgrade and close 1008/4403 reconnect, each with a new hello", arguments: [
+    @Test("500, 503, EOF on upgrade and close 1008 reconnect, each with a new hello", arguments: [
         WireTransport.Step.status(500),
         .status(503),
         .eofOnUpgrade,
         .accept(frames: wireClose(1008)),
-        .accept(frames: wireClose(4403)),
         .accept(frames: Data()),
     ])
     private func reconnects(step: WireTransport.Step) async {

@@ -3,7 +3,7 @@ audit log, rate limiting, client-IP/bypass resolution, and a lock-out CLI.
 
 Auth is on iff at least one (person) user exists — see docs/superpowers/specs/2026-09-28-authentication-design.md.
 Everything lives in data/auth.db, kept apart from settings.json (which /api/settings hands to the browser) and
-from playback.db (a cache that's safe to delete). Only hashes of tokens, device codes and recovery codes are
+from playback.db (the event index, which also holds bookmarks and calibration history that can't be rebuilt). Only hashes of tokens, device codes and recovery codes are
 stored; the raw values exist only in the cookie / on the user's screen.
 
 CLI (works inside Docker: `docker compose exec sentinel-eye python app/auth.py …`):

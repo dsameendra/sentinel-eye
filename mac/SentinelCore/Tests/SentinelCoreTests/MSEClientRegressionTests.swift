@@ -1,5 +1,6 @@
 // U-31 review round 1: regressions for backpressure (C1), demuxer caps (C2), which failures retry (M1), write
-// deadlines (M2) and framing strictness. Uses WireTransport/WireServer from MSEClientWireTests. Synthetic only.
+// deadlines (M2) and framing strictness.
+// Round 2: per-push demuxer budgets and the typed unanswered hello. Uses WireTransport/WireServer from MSEClientWireTests. Synthetic only.
 
 import Darwin
 import Foundation
@@ -191,6 +192,55 @@ struct MSERetryTests {
         #expect(await wireCollect(live) == [.reconnecting(attempt: 0, delay: .milliseconds(250))])
     }
 
+    @Test("an unanswered hello is typed apart from a wrong one, with the same AC-020 text", arguments: [
+        (WireTransport.Step.silentHello, false),
+        (.helloEOF, false),
+        (.helloStatus(503), true),
+        (.badProof, true),
+    ])
+    private func typed(step: WireTransport.Step, answered: Bool) async throws {
+        let connection = WireServer([step]).connection
+        let error = try #require(await #expect(throws: VerifiedConnectionError.self) {
+            _ = try await connection.verifyForRequest(purpose: .ws)
+        })
+        switch error {
+        case .unverified: #expect(answered)
+        case .unanswered: #expect(!answered)
+        default: Issue.record("unexpected case \(error)")
+        }
+        #expect(error.isFinal == answered)
+        #expect(error.description == "This isn't the Sentinel Eye video engine on port 18996")
+    }
+
+    @Test("after a silent hello, credentials follow only the fresh valid proof")
+    func silentThenProven() async throws {
+        let server = WireServer([.silentHello, .accept(frames: Data())])
+        _ = await wireCollect(wireClient(server, stall: .milliseconds(60)), reconnects: 2)
+
+        let silent = server.transports[0].sent.map { String(decoding: $0, as: UTF8.self) }
+        let proven = server.transports[1].sent.map { String(decoding: $0, as: UTF8.self) }
+        try #require(silent.count == 1 && proven.count >= 2)
+        #expect(silent[0].hasPrefix("GET /api/app/hello?n="))
+        #expect(!silent[0].contains("se_session") && !silent[0].contains(wireSecret.rawValue))
+        #expect(proven[0].hasPrefix("GET /api/app/hello?n="))
+        #expect(!proven[0].contains("se_session") && !proven[0].contains(wireSecret.rawValue))
+        #expect(proven[0].prefix(70) != silent[0].prefix(70), "a fresh nonce")
+        #expect(proven[1].hasPrefix("GET /ws?src=t1_sub"))
+        #expect(proven[1].contains("Cookie: se_session=abc"))
+        #expect(proven[1].contains("X-Sentinel-App: \(wireSecret.rawValue)"))
+    }
+
+    @Test("a silent hello followed by a wrong proof ends the stream, with no credential written")
+    func silentThenWrong() async {
+        let server = WireServer([.silentHello, .badProof])
+        let events = await wireCollect(wireClient(server), reconnects: 3)
+        #expect(events.first == .reconnecting(attempt: 0, delay: .milliseconds(250)))
+        #expect(events.count == 2)
+        #expect(events.last == .failed("This isn't the Sentinel Eye video engine on port 18996"))
+        #expect(server.transports.count == 2)
+        #expect(server.transports.allSatisfy { $0.sent.count == 1 })
+    }
+
     @Test("a wrong hello answer or an HTTP 403 upgrade is terminal", arguments: [
         WireTransport.Step.helloStatus(404),
         .helloStatus(503),
@@ -212,6 +262,15 @@ struct MSERetryTests {
         let server = WireServer([step])
         let events = await wireCollect(wireClient(server))
         #expect(events == [.closed(code: 4401, action: .authRequired)])
+        #expect(server.transports.count == 1)
+    }
+
+    @Test("close 4403 ends the stream as forbidden")
+    func forbiddenClose() async {
+        let step = WireTransport.Step.accept(frames: wireClose(4403))
+        let server = WireServer([step, step])
+        let events = await wireCollect(wireClient(server), reconnects: 1)
+        #expect(events == [.closed(code: 4403, action: .forbidden)])
         #expect(server.transports.count == 1)
     }
 
@@ -315,12 +374,83 @@ struct FMP4CapTests {
         return demux
     }
 
-    @Test("1024 samples in a fragment, not 1025, however the runs are split", arguments: [(1, 1025), (2, 513)])
+    @Test("1024 samples in a push, not 1025, however the runs are split", arguments: [(1, 1025), (2, 513)])
     func sampleCap(runs: Int, count: Int) throws {
         var demux = try demuxer()
         #expect(try demux.push(fragment(runs: 1, count: 1024, payload: 1024)).count == 1024)
-        #expect(throws: FMP4DemuxError.malformedBox("too many samples in fragment")) {
+        #expect(throws: FMP4DemuxError.malformedBox("too many samples in one push")) {
             _ = try demux.push(fragment(runs: runs, count: count, payload: 2048))
+        }
+    }
+
+    @Test("fragments in one push share the sample budget", arguments: [(512, 512, true), (512, 513, false)])
+    func sharedSampleBudget(first: Int, second: Int, fits: Bool) throws {
+        var demux = try demuxer()
+        let both = fragment(runs: 1, count: first, payload: first) + fragment(runs: 1, count: second, payload: second)
+        if fits {
+            #expect(try demux.push(both).count == 1024)
+            // The budget is per push, so the next one starts again.
+            #expect(try demux.push(both).count == 1024)
+        } else {
+            #expect(throws: FMP4DemuxError.malformedBox("too many samples in one push")) { _ = try demux.push(both) }
+        }
+    }
+
+    @Test("1 MiB of full fragments is refused")
+    func manyFragments() throws {
+        var demux = try demuxer()
+        let one = fragment(runs: 1, count: 1024, payload: 1024)
+        var message = Data()
+        while message.count + one.count <= 1 << 20 { message += one }
+        // Over both caps; the box cap is met first.
+        #expect(throws: FMP4DemuxError.self) { _ = try demux.push(message) }
+    }
+
+    @Test("samples dropped before the first keyframe count against the budget")
+    func droppedSamplesCount() throws {
+        var demux = try demuxer()
+        let tfhd = box("tfhd", be32(0x02_0030) + be32(1) + be32(1) + be32(0x0001_0000))
+        let inter = box("moof", box("traf", tfhd + box("trun", be32(0) + be32(1024)))) + box("mdat", Data(count: 1024))
+        #expect(try demux.push(inter).isEmpty)
+        #expect(throws: FMP4DemuxError.malformedBox("too many samples in one push")) {
+            _ = try demux.push(inter + fragment(runs: 1, count: 1, payload: 1))
+        }
+    }
+
+    private func free(_ count: Int) -> Data {
+        (0..<count).reduce(into: Data()) { out, _ in out += box("free") }
+    }
+
+    @Test("a push frames at most 1024 top-level boxes")
+    func topLevelBoxCap() throws {
+        var buffer = BoxBuffer()
+        // The start of one more box is not a box yet.
+        #expect(try buffer.push(free(1024) + be32(8)).count == 1024)
+        #expect(try buffer.push(Data("free".utf8)).count == 1)
+        #expect(throws: FMP4DemuxError.malformedBox("too many boxes in one push")) { _ = try buffer.push(free(1025)) }
+    }
+
+    @Test("a moof and its mdat count as two and are never split", arguments: [(1022, true), (1023, false)])
+    func pairAtTheCap(before: Int, fits: Bool) throws {
+        var buffer = BoxBuffer()
+        let input = free(before) + box("moof") + box("mdat")
+        if fits {
+            #expect(try buffer.push(input).count == 1024)
+        } else {
+            #expect(throws: FMP4DemuxError.malformedBox("too many boxes in one push")) { _ = try buffer.push(input) }
+        }
+    }
+
+    @Test("a container holds at most 1024 child boxes", arguments: [(1023, true), (1024, false)])
+    func childBoxCap(extra: Int, fits: Bool) throws {
+        var demux = FMP4Demuxer()
+        let plain = moov()
+        // The same moov with `extra` children beside its trak.
+        let padded = box("moov", free(extra) + plain.dropFirst(8))
+        if fits {
+            #expect(try demux.push(padded).count == 1)
+        } else {
+            #expect(throws: FMP4DemuxError.malformedBox("too many child boxes")) { _ = try demux.push(padded) }
         }
     }
 

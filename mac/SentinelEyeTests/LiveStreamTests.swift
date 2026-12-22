@@ -36,6 +36,18 @@ final class LiveStreamTests: XCTestCase {
         live.stop()
     }
 
+    func testForbiddenIsTerminal() async throws {
+        let sockets = Sockets([[.closed(code: 4403, reason: "")]])
+        let live = try stream(sockets, Log())
+
+        live.start()
+        try await wait { live.state == .forbidden }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(sockets.sessions.count, 1)
+        XCTAssertEqual(live.state, .forbidden)
+        live.stop()
+    }
+
     func testMalformedFragmentReconnects() async throws {
         let sockets = Sockets([[.binary(Data(count: 8))]])
         let live = try stream(sockets, Log())

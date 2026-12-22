@@ -27,6 +27,7 @@ const SPEED_BUDGET = 16;
 const maxSpeedFor = (n) => SPEEDS.filter((sp) => Math.max(1, +sp) * Math.max(1, n) <= SPEED_BUDGET).pop() || '1';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MAX_PANES = 4; // the DVR allows at most 4 simultaneous playback sessions, full stop (spec 2.2)
+const JUMP_SECONDS = [-5, -10, -30, 5, 10, 30];   // Shift + number-row 1 to 6
 const EXPORT_SCALE = 16; // must match app/export.py's EXPORT_SCALE — the DVR delivers full frames this fast during export (measured)
 const SKIP_KEY = 'sentinel.skipEmpty';   // Skip empty on/off, per device (like the Events thumbnails switch)
 const USER_SEEK_GRACE_MS = 8000;          // after a deliberate seek, Skip empty leaves the playhead alone this long
@@ -1058,19 +1059,17 @@ export class PlaybackView {
     if (document.getElementById('modal-root').firstChild) return;
     if (this.bookmarks?.isOpen) return;   // the sheet owns the keyboard (its own Esc closes it)
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === ' ') { e.preventDefault(); this.togglePlay(); }
+    // The jumps go by the physical number-row key: with Shift held, e.key is punctuation that differs by layout. They
+    // come first so that punctuation ("." on some layouts) can't match a binding below.
+    const jump = e.shiftKey && /^Digit([1-6])$/.exec(e.code);
+    if (jump) this.seekTo(this.currentEpoch + JUMP_SECONDS[jump[1] - 1]);
+    else if (e.key === ' ') { e.preventDefault(); this.togglePlay(); }
     else if (e.key === '[') this.jumpEvent(-1);
     else if (e.key === ']') this.jumpEvent(1);
     else if (e.key === 's' || e.key === 'S') this.toggleSkipEmpty();
     else if (e.key === 'l' || e.key === 'L') this.bookmarks?.toggle();
     else if (e.key === '.') this.stepFrame(1);
     else if (e.key === ',') this.stepFrame(-1);
-    else if (e.shiftKey && e.key === '1') this.seekTo(this.currentEpoch - 5);
-    else if (e.shiftKey && e.key === '2') this.seekTo(this.currentEpoch - 10);
-    else if (e.shiftKey && e.key === '3') this.seekTo(this.currentEpoch - 30);
-    else if (e.shiftKey && e.key === '4') this.seekTo(this.currentEpoch + 5);
-    else if (e.shiftKey && e.key === '5') this.seekTo(this.currentEpoch + 10);
-    else if (e.shiftKey && e.key === '6') this.seekTo(this.currentEpoch + 30);
     else if (e.key === 'b' || e.key === 'B') this.bookmarkHere();
     else if (e.key === 'f' || e.key === 'F') this.toggleFullscreen();
   }
