@@ -180,7 +180,8 @@ final class InstanceGuard: ObservableObject {
         var records: [ChildProcessIdentity]
         switch readRecordedChildren() {
         case let .ok(existing):
-            records = existing.filter { $0.pid != pid }
+            // Processes that are gone need no sweep; keeping them would grow the file with every restart.
+            records = existing.filter { $0.pid != pid && ProcessInspector.startTime(for: $0.pid) == $0.startTime }
         case .missing:
             records = []
         case let .error(reason):
@@ -189,6 +190,15 @@ final class InstanceGuard: ObservableObject {
         }
         records.append(ChildProcessIdentity(pid: pid, startTime: startTime))
         writeRecordedChildren(deduplicateByPID(records))
+    }
+
+    /// Records everything running in the guardian's process group: the backend and go2rtc as well as the guardian, so
+    /// the next launch can sweep them even if the guardian was killed too (AC-106).
+    func recordProcessGroup(_ pgid: pid_t) {
+        guard pgid > 0 else { return }
+        for pid in ProcessInspector.processGroupMembers(pgid) {
+            recordChildProcess(pid: pid)
+        }
     }
 
     func clearRecordedChildProcess(pid: pid_t) {
@@ -201,6 +211,12 @@ final class InstanceGuard: ObservableObject {
         case let .error(reason):
             Supervisor.appendLogLine("not clearing pid=\(pid) due to unreadable children state: \(reason)", to: logFilePath)
         }
+    }
+
+    /// Drops records of processes that are gone, keeping any that survived a stop for the next launch to sweep.
+    func clearExitedChildProcesses() {
+        guard lock.isHeld, case let .ok(existing) = readRecordedChildren() else { return }
+        writeRecordedChildren(existing.filter { ProcessInspector.startTime(for: $0.pid) == $0.startTime })
     }
 
     func releaseLock() {
@@ -544,17 +560,23 @@ private enum ProcessInspector {
         return TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000.0
     }
 
+    static func processGroupMembers(_ pgid: pid_t) -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: 256)
+        let count = proc_listpgrppids(pgid, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        return count > 0 ? pids.prefix(Int(count)).filter { $0 > 0 } : []
+    }
+
     static func listLiveProcesses() -> [ObservedProcess] {
         let estimated = proc_listallpids(nil, 0)
         guard estimated > 0 else { return [] }
 
         let capacity = Int(estimated) + 64
         var pids = [pid_t](repeating: 0, count: capacity)
-        let byteCount = Int32(capacity * MemoryLayout<pid_t>.size)
-        let actualBytes = proc_listallpids(&pids, byteCount)
-        guard actualBytes > 0 else { return [] }
+        // Returns a number of pids, not of bytes (unlike proc_listpids).
+        let actual = proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size))
+        guard actual > 0 else { return [] }
 
-        let count = Int(actualBytes) / MemoryLayout<pid_t>.size
+        let count = min(Int(actual), capacity)
         var observed: [ObservedProcess] = []
         observed.reserveCapacity(count)
 
