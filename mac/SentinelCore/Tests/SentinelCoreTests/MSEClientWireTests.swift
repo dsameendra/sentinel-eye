@@ -171,6 +171,7 @@ private func client(
             streamName: "t1_sub",
             cookie: "abc",
             stallTimeout: stall,
+            startupTimeout: stall,
             reconnectOnNormalClose: reconnectOnNormalClose
         ),
         sleeper: { _ in }
@@ -268,7 +269,7 @@ struct MSEClientWireTests {
 
         let chatty = MSEClient(
             connection: Server([]).connection,
-            config: MSEClientConfig(streamName: "t1_sub", stallTimeout: .milliseconds(150)),
+            config: MSEClientConfig(streamName: "t1_sub", startupTimeout: .milliseconds(150)),
             opener: { _, _, _ in ChattySession() },
             sleeper: { _ in }
         )
@@ -295,6 +296,114 @@ struct MSEClientWireTests {
         #expect(server.transports[1].state == .ready)
         live.cancel()
         _ = await second.value
+    }
+}
+
+/// Delivers each message after its delay, then stays open and silent.
+private actor TimedSession: MSEWebSocketSession {
+    private var script: [(Int, MSEWireMessage)]
+
+    init(_ script: [(Int, MSEWireMessage)]) { self.script = script }
+
+    func sendText(_ text: String) async throws {}
+
+    func receive() async throws -> MSEWireMessage {
+        guard !script.isEmpty else {
+            try await Task.sleep(for: .seconds(60))
+            return .closed(code: 1000, reason: "")
+        }
+        let (delay, message) = script.removeFirst()
+        try await Task.sleep(for: .milliseconds(delay))
+        return message
+    }
+
+    func close() async {}
+}
+
+private actor Sessions {
+    private var scripts: [[(Int, MSEWireMessage)]]
+
+    init(_ scripts: [[(Int, MSEWireMessage)]]) { self.scripts = scripts }
+
+    func next() -> TimedSession { TimedSession(scripts.isEmpty ? [] : scripts.removeFirst()) }
+}
+
+/// The start of an init segment and of a media fragment, as far as the watchdog looks.
+private let initMessage = MSEWireMessage.binary(Data([0, 0, 0, 8]) + Data("ftyp".utf8))
+private let moovMessage = MSEWireMessage.binary(Data([0, 0, 0, 8]) + Data("moov".utf8))
+private let mediaMessage = MSEWireMessage.binary(Data([0, 0, 0, 8]) + Data("moof".utf8))
+private let done = MSEWireMessage.closed(code: 1000, reason: "")
+
+private func timed(
+    _ scripts: [[(Int, MSEWireMessage)]],
+    stall: Duration,
+    startup: Duration
+) -> MSEClient {
+    let sessions = Sessions(scripts)
+    return MSEClient(
+        connection: Server([]).connection,
+        config: MSEClientConfig(streamName: "t1_sub", stallTimeout: stall, startupTimeout: startup),
+        opener: { _, _, _ in await sessions.next() },
+        sleeper: { _ in }
+    )
+}
+
+@Suite("MSEClient: stall and startup deadlines (AC-301)")
+struct MSEClientDeadlineTests {
+    @Test("defaults are 2 s once media flows and 12 s to the first media")
+    func defaults() {
+        let config = MSEClientConfig(streamName: "t1_sub")
+        #expect(config.stallTimeout == .seconds(2))
+        #expect(config.startupTimeout == .seconds(12))
+    }
+
+    @Test("a wait for the first keyframe longer than the stall timeout is not a stall", arguments: [
+        initMessage, moovMessage,
+    ])
+    func keyframeWait(opening: MSEWireMessage) async {
+        let live = timed([[(0, opening), (400, mediaMessage), (0, done)]], stall: .milliseconds(100), startup: .seconds(10))
+        let events = await collect(live)
+        #expect(!events.contains(.stalled))
+        #expect(events.last == .closed(code: 1000, action: .stopped))
+    }
+
+    @Test("silence after media stalls at the stall timeout, and an init then counts as data")
+    func stallAfterMedia() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let live = timed(
+            [[(0, initMessage), (0, mediaMessage), (600, moovMessage), (600, mediaMessage)]],
+            stall: .seconds(1),
+            startup: .seconds(30)
+        )
+        let events = await collect(live)
+        #expect(events.filter { $0 == .stalled }.count == 1)
+        #expect(events.count == 6)  // four fragments, the stall, the reconnect
+        #expect(start.duration(to: clock.now) < .seconds(10))
+    }
+
+    @Test("neither the init segment nor text moves the startup deadline")
+    func startupDeadline() async {
+        let text = MSEWireMessage.text("{\"type\":\"mse\",\"value\":\"x\"}")
+        let clock = ContinuousClock()
+        let start = clock.now
+        let live = timed([[(700, initMessage), (100, text), (1500, mediaMessage)]], stall: .milliseconds(50), startup: .seconds(1))
+        let events = await collect(live)
+        let elapsed = start.duration(to: clock.now)
+        #expect(events.contains(.stalled))
+        #expect(elapsed >= .seconds(1) && elapsed < .milliseconds(1600))
+    }
+
+    @Test("a reconnect gets the startup deadline again")
+    func reconnectStartsUnarmed() async {
+        let live = timed(
+            [[(0, mediaMessage)], [(0, initMessage), (400, mediaMessage), (0, done)]],
+            stall: .milliseconds(100),
+            startup: .seconds(10)
+        )
+        let events = await collect(live, reconnects: 2)
+        #expect(events.filter { $0 == .stalled }.count == 1)
+        #expect(events.last == .closed(code: 1000, action: .stopped))
     }
 }
 

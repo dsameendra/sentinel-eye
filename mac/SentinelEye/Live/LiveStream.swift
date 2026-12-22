@@ -47,6 +47,7 @@ public final class LiveStream {
             streamName: config.streamName,
             cookie: config.cookie,
             stallTimeout: config.stallTimeout,
+            startupTimeout: config.startupTimeout,
             maximumMessageSize: config.maximumMessageSize,
             reconnectOnNormalClose: true
         )

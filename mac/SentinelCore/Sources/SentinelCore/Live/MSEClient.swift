@@ -47,7 +47,10 @@ public typealias MSEWebSocketOpener = @Sendable (
 public struct MSEClientConfig: Equatable, Sendable {
     public let streamName: String
     public let cookie: String?
+    /// How long a connection may go without binary data once media has arrived.
     public let stallTimeout: Duration
+    /// How long a new connection has to deliver its first media message.
+    public let startupTimeout: Duration
     public let maximumMessageSize: Int
     /// The backend closes with 1000 when go2rtc drops the stream (a restart, a settings save), so a live
     /// tile sets this. Off, a 1000 ends the event stream.
@@ -57,12 +60,14 @@ public struct MSEClientConfig: Equatable, Sendable {
         streamName: String,
         cookie: String? = nil,
         stallTimeout: Duration = MSEClient.defaultStallTimeout,
+        startupTimeout: Duration = MSEClient.defaultStartupTimeout,
         maximumMessageSize: Int = MSEClient.defaultMaximumMessageSize,
         reconnectOnNormalClose: Bool = false
     ) {
         self.streamName = streamName
         self.cookie = cookie
         self.stallTimeout = stallTimeout
+        self.startupTimeout = startupTimeout
         self.maximumMessageSize = maximumMessageSize
         self.reconnectOnNormalClose = reconnectOnNormalClose
     }
@@ -77,6 +82,8 @@ public final class MSEClient: Sendable {
     public static let initialMessage: String = "{\"type\":\"mse\",\"value\":\"avc1.640029,avc1.64002A,avc1.640033,hvc1.1.6.L153.B0\"}"
     public static let defaultMaximumMessageSize: Int = 64 * 1024 * 1024
     public static let defaultStallTimeout: Duration = .seconds(2)
+    /// AC-304's reconnect time.
+    public static let defaultStartupTimeout: Duration = .seconds(12)
     public static let backoffSchedule: [Double] = [0.25, 0.5, 1.0, 2.0]
 
     private let connection: VerifiedConnection
@@ -224,9 +231,12 @@ public final class MSEClient: Sendable {
             return !Task.isCancelled
         }
 
-        // AC-301: stalled means no *binary* data for `stallTimeout`; text does not postpone it.
+        // AC-301: go2rtc sends the init segment at once and media only from the next keyframe, which can be
+        // longer away than `stallTimeout`. So the stall watchdog arms on the first media message, and until then
+        // the connection has `startupTimeout`. Text never moves the deadline.
         let clock = ContinuousClock()
-        var deadline = clock.now + config.stallTimeout
+        var deadline = clock.now + config.startupTimeout
+        var hasMedia = false
 
         while !Task.isCancelled {
             let message: MSEWireMessage?
@@ -249,8 +259,11 @@ public final class MSEClient: Sendable {
                     out.yield(.closed(code: 1009, action: .protocolError))
                     return true
                 }
-                attempt = 0
-                deadline = clock.now + config.stallTimeout
+                if hasMedia || !Self.isInitSegment(data) {
+                    hasMedia = true
+                    attempt = 0
+                    deadline = clock.now + config.stallTimeout
+                }
                 out.yield(.fragment(data))
             case let .closed(code, _):
                 let action = Self.classifyClose(code: code)
@@ -259,6 +272,12 @@ public final class MSEClient: Sendable {
             }
         }
         return false
+    }
+
+    /// Whether a binary message opens with an `ftyp` or `moov` box.
+    private static func isInitSegment(_ data: Data) -> Bool {
+        let type = data.dropFirst(4).prefix(4)
+        return type.elementsEqual("ftyp".utf8) || type.elementsEqual("moov".utf8)
     }
 
     /// The next message, or nil when `deadline` passes first.
