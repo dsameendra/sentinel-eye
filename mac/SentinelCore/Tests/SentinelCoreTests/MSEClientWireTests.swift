@@ -232,12 +232,11 @@ struct MSEClientWireTests {
         #expect(transport.state == .cancelled)
     }
 
-    @Test("500, 503, EOF on upgrade and close 1008/4403 reconnect, each with a new hello", arguments: [
+    @Test("500, 503, EOF on upgrade and close 1008 reconnect, each with a new hello", arguments: [
         WireTransport.Step.status(500),
         .status(503),
         .eofOnUpgrade,
         .accept(frames: wireClose(1008)),
-        .accept(frames: wireClose(4403)),
         .accept(frames: Data()),
     ])
     private func reconnects(step: WireTransport.Step) async {

@@ -215,6 +215,15 @@ struct MSERetryTests {
         #expect(server.transports.count == 1)
     }
 
+    @Test("close 4403 ends the stream as forbidden")
+    func forbiddenClose() async {
+        let step = WireTransport.Step.accept(frames: wireClose(4403))
+        let server = WireServer([step, step])
+        let events = await wireCollect(wireClient(server), reconnects: 1)
+        #expect(events == [.closed(code: 4403, action: .forbidden)])
+        #expect(server.transports.count == 1)
+    }
+
     @Test("a handler that rejects the data gets a new socket, further apart each time")
     func rejectedData() async {
         struct Bad: Error {}
