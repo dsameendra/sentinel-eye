@@ -281,43 +281,15 @@
     ]
    ],
    [
-    "/docs",
-    [
-     "GET",
-     "HEAD"
-    ]
-   ],
-   [
-    "/docs/oauth2-redirect",
-    [
-     "GET",
-     "HEAD"
-    ]
-   ],
-   [
     "/login",
     [
      "GET"
     ]
    ],
    [
-    "/openapi.json",
-    [
-     "GET",
-     "HEAD"
-    ]
-   ],
-   [
     "/pair",
     [
      "GET"
-    ]
-   ],
-   [
-    "/redoc",
-    [
-     "GET",
-     "HEAD"
     ]
    ]
   ],
