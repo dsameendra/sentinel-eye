@@ -191,7 +191,14 @@ a photo).
 
 ### Keyboard shortcuts
 
-Press `?` on Live or Playback for this list in the app.
+Press `?` on any screen for this list in the app.
+
+**Any screen**
+
+| Key | Action |
+|---|---|
+| `?` | Show or close the list |
+| `Esc` | Close a dialog or panel |
 
 **Live view — grid**
 
@@ -238,7 +245,12 @@ Press `?` on Live or Playback for this list in the app.
 | `F` | Full screen |
 
 On the Playback timeline itself (click it or Tab to it): `←` / `→` move the playhead (`Shift` for bigger
-steps), `Page Up` / `Page Down` by half the view, `+` / `-` zoom.
+steps), `Page Up` / `Page Down` by half the view, `+` / `-` zoom. On a focused export trim handle, `←` / `→`
+nudge it by 1 s (`Shift`: 10 s).
+
+On Events, `/` goes to the search field and `Enter` or `Space` previews the selected event. In the frame
+enhancer, `Space` or `Enter` selects the focused frame, arrows move between frames, the compare split and the
+region or plate box, `[` / `]` rotate the plate box (`0` sets it level), and `Enter` reads its text.
 
 ## How it works
 
@@ -481,6 +493,9 @@ password changed later.
 | Shared layout and camera order | | ✅ | ✅ |
 | Recorder connection, channels, all settings, accounts | | | ✅ |
 
+A viewer can still change layout, camera order and stream quality on Live; those choices are kept in that
+browser only and change nothing for anyone else.
+
 The server enforces this on every request and WebSocket; the interface just hides what you can't use. A
 viewer's copy of the settings doesn't include the recorder's address or login.
 
@@ -552,7 +567,7 @@ Camera **More** opens a bounded menu for zoom, quality, snapshots, replay and pi
 
 ![Event review in the light theme](docs/screenshots/light-events.jpg)
 
-Online updates use a network-first static shell (`adaptive-v39`), with unchanged install identity and routes. Completely close and relaunch the installed app online to refresh it; reinstalling is not required. iPhone portrait navigation includes destination titles; landscape stays icon-only, and the iPad/iPhone landscape navigation and account controls stay anchored across pages. Playback fullscreen uses a bottom chrome panel on desktop and a safe-area-aware dock on touch devices. The [validation record](docs/adaptive-ui-validation.md) distinguishes local checks from pending native-device and recorder acceptance.
+Online updates use a network-first static shell (`adaptive-v40`), with unchanged install identity and routes. Completely close and relaunch the installed app online to refresh it; reinstalling is not required. iPhone portrait navigation includes destination titles; landscape stays icon-only, and the iPad/iPhone landscape navigation and account controls stay anchored across pages. Playback fullscreen uses a bottom chrome panel on desktop and a safe-area-aware dock on touch devices. The [validation record](docs/adaptive-ui-validation.md) distinguishes local checks from pending native-device and recorder acceptance.
 
 ### Channel-zero: the recorder's own overview
 

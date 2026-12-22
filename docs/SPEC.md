@@ -699,6 +699,9 @@ their own bookmarks (matched by account id, `author_user_id`) and admins anyone'
 ids were recorded are admin-only; sign-in off allows everything as before. Bookmarks on the exported cameras inside
 an export's range go into its signed manifest (10). Incidents and live sync are not built.
 
+The web app offers only what the server will allow: Events shows Delete bookmark to the author or an admin, and a
+viewer's Live layout, camera order and quality are kept in that browser (they are not sent to `PUT /api/display`).
+
 ---
 
 ## 10. Export — recommended option and the full menu

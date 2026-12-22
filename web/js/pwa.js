@@ -7,7 +7,7 @@
   root.classList.toggle('ios-pwa', installed);
   // Desktop-style hover rules must never remove touch affordances from iPad Safari or its PWA.
   root.classList.toggle('apple-touch-device', appleTouch);
-  const revision = 'adaptive-v39';
+  const revision = 'adaptive-v40';
   root.dataset.pwaRevision = revision;
 
   function syncTheme() {

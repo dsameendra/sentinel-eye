@@ -13,6 +13,7 @@ import { fetchTzOffset, knownTzOffset, provisionalTzOffset, waitTzOffset } from 
 import { DateTimePicker } from './datepicker.js';
 import { api, getJSON } from './api.js';
 import { openEventPreview } from './eventPreview.js';
+import { canChangeBookmark } from './bookmarks.js';
 import { ROLL_OFF_WARN_DAYS, loadRetention, rollOff, rollOffPhrase } from './retention.js';
 
 const KIND_LABEL = { motion: 'Motion', line: 'Line cross', tamper: 'Tamper', videoloss: 'Video loss', bookmark: 'Bookmark' };
@@ -46,6 +47,7 @@ export class EventsView {
     this.customFrom = Date.now() / 1000 - 86400;
     this.customTo = Date.now() / 1000;
     this.results = null; // null = not searched yet
+    this.bookmarkOwners = new Map();   // bookmark id -> its author fields, for _mayDelete
     this.loading = false;
     // Persisted across visits (matches the localStorage pattern tile.js already uses for the HEVC flag) —
     // a preference like "I review events as a list" is meant to stick, not reset every time this page opens.
@@ -237,7 +239,7 @@ export class EventsView {
     // them quietly; only a new search shows the spinner.
     const key = JSON.stringify([this.preset, this.preset === 'custom' ? [this.customFrom, this.customTo] : 0, [...this.selectedCams].sort(), [...this.kinds].sort()]);
     const cached = lastSearch?.key === key ? lastSearch : null;
-    if (cached) { this.results = cached.results; this.more = cached.more; this.loading = false; }
+    if (cached) { this.results = cached.results; this.more = cached.more; this.loading = false; this._loadOwners(cached.results); }
     else this.loading = true;
     this.renderResults();
     const p = this._params();
@@ -246,6 +248,7 @@ export class EventsView {
     try {
       const rows = await getJSON(`/api/timeline/events?${p}`);
       if (seq !== this._seq) return; // a newer search has started; its results win
+      this._loadOwners(rows);
       const more = rows.length >= PAGE;
       // Coming back to a longer cached list: keep its extra pages unless the first page itself changed.
       if (cached && !this.loading && sameRows(cached.results.slice(0, rows.length), rows)) {
@@ -279,6 +282,7 @@ export class EventsView {
       const seen = new Set(this.results.map((r) => r.id));
       const fresh = rows.filter((r) => !seen.has(r.id));
       this.results = this.results.concat(fresh);
+      this._loadOwners(fresh);
       this.more = rows.length >= PAGE;
       if (lastSearch && lastSearch.results !== this.results) lastSearch = { ...lastSearch, results: this.results, more: this.more };
       this._loadingMore = false;
@@ -337,7 +341,7 @@ export class EventsView {
     const pill = (k) => `<span class="ev-badge ${esc(k)}">${k === 'bookmark' ? icon('bookmark') : ''}${esc(SHOW_LABEL[k] || k)}</span>`;
     const ret = r.ret ? `<span class="ev-ret ${r.ret.cls}" title="${esc(r.ret.tip)}">${esc(r.ret.text)}</span>` : '';
     const actions = `
-      ${r.attrs?.bookmark_id ? `<button class="ev-act" data-a="delbm" data-bmid="${+r.attrs.bookmark_id}" title="Delete bookmark" aria-label="Delete bookmark">${icon('trash')}</button>` : ''}
+      ${r.attrs?.bookmark_id ? `<button class="ev-act" data-a="delbm" data-bmid="${+r.attrs.bookmark_id}" ${this._mayDelete(+r.attrs.bookmark_id) ? '' : 'hidden'} title="Delete bookmark" aria-label="Delete bookmark">${icon('trash')}</button>` : ''}
       <button class="ev-act" data-a="open" ${r.cam ? '' : 'disabled title="This camera is not enabled"'} title="Open in Playback" aria-label="Open in Playback">${icon('calendar')}</button>`;
     return this.showThumbs
       ? `<article class="ev-card" data-i="${i}" tabindex="0" aria-label="${esc(`${SHOW_LABEL[r.ev.kind] || r.ev.kind}, ${r.camName}, ${r.when}`)}">
@@ -430,6 +434,25 @@ export class EventsView {
       imgEl.addEventListener('error', () => { imgEl.closest('.ev-thumb')?.classList.add('failed'); done(); });
       imgEl.src = `/api/timeline/events/${imgEl.dataset.evId}/thumbnail`;
     }
+  }
+
+  // ------------------------------------------------------------- who may delete a bookmark
+  // An event row carries no author id, so an operator's rights are checked against the bookmarks themselves. Delete
+  // stays hidden until that answer is in; anyone who may change every bookmark needs no lookup.
+  _mayDelete(id) { return canChangeBookmark(this.ctx.me(), this.bookmarkOwners.get(id) || {}); }
+
+  /** Looks up the bookmarks behind a page of event rows, over that page's own time span (a row can be microseconds
+   * later than its bookmark, hence the margin). */
+  async _loadOwners(rows) {
+    if (canChangeBookmark(this.ctx.me(), {})) return;
+    const times = rows.filter((r) => r.kind === 'bookmark').map((r) => Date.parse(r.start_utc));
+    if (!times.length) return;
+    const p = new URLSearchParams({ start_utc: new Date(Math.min(...times) - 1000).toISOString(),
+      end_utc: new Date(Math.max(...times) + 1000).toISOString(), limit: '1000' });
+    let found;
+    try { found = await getJSON(`/api/bookmarks?${p}`); } catch { return; }
+    for (const b of found) this.bookmarkOwners.set(b.id, b);
+    this.res?.querySelectorAll('[data-a=delbm]').forEach((btn) => { btn.hidden = !this._mayDelete(+btn.dataset.bmid); });
   }
 
   async deleteBookmark(id) {
