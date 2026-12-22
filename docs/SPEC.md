@@ -808,7 +808,8 @@ declined by you** — this is a local-network, single-operator deployment, so th
 as specified. **Later, accounts and an audit log were added as an opt-in feature that is off by default**
 (`docs/superpowers/specs/2026-09-28-authentication-design.md`, README "Sign-in"): with no accounts the app
 behaves exactly as the single-operator deployment above, and bookmarks/exports keep the "Operator"
-placeholder; once sign-in is on they carry the signed-in user's name. HTTPS stays the job of a reverse
+placeholder; once sign-in is on they carry the signed-in user's name. The web app assumes no role: if it cannot ask
+the server who is signed in when it starts, it shows "Can't reach the server" with a Retry button and opens no view. HTTPS stays the job of a reverse
 proxy in front, and live sync is still not built. **M6's ML-enhancement half is
 now also built, out of the original order** (section 7.8 — Real-ESRGAN + GFPGAN, optional multi-frame
 align/fuse, optional on-demand OCR, launched from a paused Playback frame): every output is watermarked

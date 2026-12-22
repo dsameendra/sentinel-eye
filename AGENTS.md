@@ -91,6 +91,7 @@ Also run the suites for the area you touched. None of them needs a recorder:
 | Playback master clock (frame choice, buffering) | `node tools/test_masterclock.mjs` |
 | Playback player buffer limits | `node tools/test_wcplayer_feed.mjs` |
 | Playback keys (number-row jumps) | `node tools/test_playback_keys.mjs` |
+| App start with the server unreachable (Node 22.15+) | `node tools/test_main_failclosed.mjs` |
 | Playback feed (hold/resume, in-place speed change) | `.venv/bin/python3 tools/test_playback_feed.py` |
 | Exports panel (queue wording) | `node tools/test_exportjobs.mjs` |
 | Sign-in redirect (`safeNext`) | `node tools/test_safenext.mjs` |
@@ -210,7 +211,7 @@ user asks.
 - **Events search** pages newest first by `(start_utc, id)`; look forward with `order=asc` (a newest-first
   capped fetch drops the rows nearest a playhead). Keep the response a bare array — timeline, Live, the bell
   and Events all read it.
-- **Shell revision:** currently `adaptive-v38` (kept in sync across `web/sw.js`, `web/css/app.css`,
+- **Shell revision:** currently `adaptive-v39` (kept in sync across `web/sw.js`, `web/css/app.css`,
   `tools/test_shell_update.mjs`, and `README.md`).
 
 ## Commits and pull requests

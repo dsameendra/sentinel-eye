@@ -136,7 +136,7 @@ jobs:
       - name: Node test suites
         run: |
           failed=0
-          for t in tools/test_wcplayer_feed.mjs tools/test_playback_keys.mjs; do
+          for t in tools/test_wcplayer_feed.mjs tools/test_playback_keys.mjs tools/test_main_failclosed.mjs; do
             echo "::group::$t"
             if node "$t"; then echo "PASSED $t"; else echo "::error::$t failed"; failed=1; fi
             echo "::endgroup::"
