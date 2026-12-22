@@ -40,6 +40,24 @@ private func eventually(_ seconds: Double = 5, _ condition: () -> Bool) async th
     return condition()
 }
 
+/// A loopback port with no listener: bound to get a free number, then closed.
+private func closedPort() throws -> Int {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(fd) }
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let ok = withUnsafeMutablePointer(to: &address) { p in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+        }
+    }
+    guard ok else { throw FixtureError(description: "could not reserve a port") }
+    return Int(UInt16(bigEndian: address.sin_port))
+}
+
 /// Request head of an HTTP request the stub recorded, as (request line, lower-cased header names to values).
 private func parse(_ head: String) -> (line: String, headers: [String: String]) {
     let lines = head.components(separatedBy: "\r\n")
@@ -251,6 +269,37 @@ struct SeekVerifiedWireTests {
         let ev = try await collect(verified(srv.port, secret).open(channel: "ch1", start: t0, speed: "1"))
         #expect(ev.frames.map(\.accessUnit.count) == [size])
         #expect(ev.finish?.1 == 1000)
+    }
+
+    @Test("a message over the configured maximumMessageSize is not delivered")
+    func overTheLimit() async throws {
+        let srv = try stub("big", ["--size", "200000"])
+        defer { srv.stop() }
+        let small = PlaybackSocketConfiguration(retryInterval: .milliseconds(10), maxRetries: 0, maximumMessageSize: 65_536)
+        let ev = try await collect(verified(srv.port, secret, small).open(channel: "ch1", start: t0, speed: "1"))
+        #expect(ev.frames.isEmpty)
+        #expect(ev.finish != nil)
+    }
+
+    @Test("an upgrade that is never answered is given up on after about 10 s (AC-434)")
+    func handshakeTimeout() async throws {
+        let srv = try stub("noupgrade")
+        defer { srv.stop() }
+        let started = ContinuousClock.now
+        let ev = try await collect(verified(srv.port, secret, retries(0)).open(channel: "ch1", start: t0, speed: "1"))
+        let elapsed = ContinuousClock.now - started
+        #expect(ev.attempts == [1])
+        #expect(ev.finish?.0 == .cannotOpen)
+        #expect(elapsed >= .seconds(9), "gave up after \(elapsed)")
+        #expect(elapsed <= .seconds(13), "took \(elapsed)")
+    }
+
+    @Test("nothing listening (the backend restarting) is retried like any failed handshake (W-008)")
+    func nothingListening() async throws {
+        let port = try closedPort()
+        let ev = try await collect(verified(port, secret, retries(2)).open(channel: "ch1", start: t0, speed: "1"))
+        #expect(ev.attempts == [1, 2, 3])
+        #expect(ev.finish?.0 == .cannotOpen)
     }
 
     @Test("a fragmented message with a ping between its fragments is reassembled")

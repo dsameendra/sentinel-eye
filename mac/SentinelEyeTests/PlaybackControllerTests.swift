@@ -194,6 +194,46 @@ final class PlaybackControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testALongGOPIsDecodedThroughFromItsOnlyKeyframe() async throws {
+        let log = DecoderLog()
+        let (c, rec) = make(log: log)
+        defer { finishUp(c, rec) }
+        let s = await seek(c, rec, to: t)[0]
+        s.playing(displayFrom: t)
+        let times = s.frames(from: t - 20.01, to: t + 2, keyInterval: 100)   // the recorder's GOP is 14-50 s
+        let landed = await tickUntil(c, 10) {
+            guard let shown = c.shownTime(pane: 0) else { return false }
+            XCTAssertLessThanOrEqual(shown, t + 0.002, "pre-roll shown past T")
+            return abs(shown - frameNotAfter(times, t)!) < 1e-6
+        }
+        XCTAssertTrue(landed, "shown \(String(describing: c.shownTime(pane: 0))), decoded \(log.decoded)")
+        XCTAssertGreaterThanOrEqual(log.decoded, 300, "every pre-roll frame has to be decoded")
+    }
+
+    @MainActor
+    func testARecorderRestartFromAKeyframeIsDecodedAndThePictureNeverJumpsBack() async throws {
+        let (c, rec) = make()
+        defer { finishUp(c, rec) }
+        let s = await seek(c, rec, to: t)[0]
+        s.playing(displayFrom: t)
+        let before = s.frames(from: t - 3.01, to: t - 0.5)
+        _ = await shows(c, 0, before.last)
+        var newest = before.last!
+        let noJumpBack = {
+            guard let shown = c.shownTime(pane: 0) else { return }
+            XCTAssertGreaterThanOrEqual(shown, newest - 1e-6, "the picture jumped back")
+            newest = max(newest, shown)
+        }
+        s.frames(from: t - 1.51, to: before.last!)   // restarts at a keyframe, labels already received
+        await tickFor(c, 0.4, each: noJumpBack)
+        // new footage carries on as delta frames of the restarted GOP: there is no other keyframe to start from
+        let after = (0..<38).map { before.last! + Double($0 + 1) / 15 }
+        after.forEach { s.frame(at: $0, key: false) }
+        let landed = await shows(c, 0, frameNotAfter(after, t))
+        XCTAssertTrue(landed, "shown \(String(describing: c.shownTime(pane: 0)))")
+    }
+
+    @MainActor
     func testPausedSeekLandsOnTheExactFrameTenTimesOutOfTenOnTwoPanes() async throws {
         let (c, rec) = make(["ch1", "ch2"])
         defer { finishUp(c, rec) }
@@ -401,7 +441,7 @@ final class PlaybackControllerTests: XCTestCase {
         let next = times.last! + 1.0 / 15
         let step = Task { await c.step(1) }
         try await Task.sleep(for: .milliseconds(500))
-        s.push(.frame(PlaybackFrame(isKeyframe: false, time: next, accessUnit: Data([0, 0, 0, 1, 0x41]))))
+        s.frame(at: next, key: false)
         await step.value
         XCTAssertEqual(c.masterTime, next, accuracy: 1e-6)
     }

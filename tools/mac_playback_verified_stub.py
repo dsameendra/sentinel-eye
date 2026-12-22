@@ -15,6 +15,7 @@ first (U-92) can talk to it. Loopback only, synthetic bytes only, no files excep
   mute        `playing`, then nothing; pings ignored
   squatter    answers the hello with a wrong proof, accepts any upgrade and records every byte it receives
   refuse      answers the upgrade with HTTP 403 (the real handler's close before accept)
+  noupgrade   answers the hello, reads the upgrade and never answers it
   abort       `playing`, then drops the TCP connection without a close frame
 
   --secret    answer GET /api/app/hello with the v2 proof for this secret (same connection as the upgrade)
@@ -255,6 +256,11 @@ def handle(conn, n, args):
                 conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
                              + str(len(body)).encode() + b"\r\nConnection: keep-alive\r\n\r\n" + body)
                 continue
+            if args.mode == "noupgrade":
+                conn.settimeout(None)
+                while conn.recv(4096):
+                    pass
+                break
             if args.mode == "refuse":
                 conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 break
@@ -278,7 +284,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", required=True, choices=("ok", "big", "fragmented", "ping", "echo", "busy", "busy-mute",
                                                      "mute", "squatter",
-                                                     "refuse", "abort"))
+                                                     "refuse", "abort", "noupgrade"))
     ap.add_argument("--secret")
     ap.add_argument("--capture-file")
     ap.add_argument("--size", type=int, default=2 * 1024 * 1024)

@@ -28,18 +28,46 @@ final class DecoderLog: @unchecked Sendable {
     var decoded: Int { lock.withLock { _decoded } }
 }
 
+/// Behaves like a video codec: after creation or `reset()` it takes nothing until a keyframe, and a delta frame only
+/// directly after the frame before it. A refused frame throws and never reaches the store.
 final class FakePaneDecoder: PaneDecoderProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var sequence: UInt64 = 0
+    private var last: (position: UInt64?, time: Double)?
     private let log: DecoderLog
     init(log: DecoderLog) { self.log = log }
     var parameterSetGeneration: Int { 0 }
     func decode(_ frame: PlaybackFrame, into store: PaneStore) throws {
-        let n: UInt64 = lock.withLock { sequence += 1; return sequence }
+        let position = FakeAccessUnit.position(frame.accessUnit)
+        let n: UInt64 = try lock.withLock {
+            if !frame.isKeyframe {
+                guard let l = last else { throw PaneDecoderError.invalidInput }
+                if let p = position, let q = l.position {
+                    guard p == q + 1 else { throw PaneDecoderError.invalidInput }
+                } else {   // the real fixture's frames carry no position: the next frame of a 15 fps stream
+                    guard frame.time > l.time, frame.time - l.time < 0.1 else { throw PaneDecoderError.invalidInput }
+                }
+            }
+            last = (position, frame.time)
+            sequence += 1
+            return sequence
+        }
         log.count()
         store.recordDecoded(DecodedFrameRecord(sequence: n, time: frame.time, isKeyframe: frame.isKeyframe))
     }
-    func reset() {}
+    func reset() { lock.withLock { last = nil } }
+}
+
+/// The fake session's access units carry their position in the stream, so the fake decoder can tell a gap.
+enum FakeAccessUnit {
+    private static let header: [UInt8] = [0, 0, 0, 1, 0x65, 0x55, 0x34, 0x30]
+    static func make(_ position: UInt64) -> Data {
+        Data(header) + withUnsafeBytes(of: position.bigEndian) { Data($0) }
+    }
+    static func position(_ unit: Data) -> UInt64? {
+        guard unit.count == header.count + 8, Array(unit.prefix(header.count)) == header else { return nil }
+        return unit.suffix(8).reduce(0) { $0 << 8 | UInt64($1) }
+    }
 }
 
 /// One fake socket. Events are pulled, so `consumed` says how far the controller has really read.
@@ -53,6 +81,7 @@ final class FakeSession: @unchecked Sendable {
     private var _sent: [PlaybackCommand] = []
     private var _closed = false
     private var _consumed = 0
+    private var _position: UInt64 = 0
 
     init(channel: String, start: String, speed: String) {
         self.channel = channel
@@ -89,14 +118,20 @@ final class FakeSession: @unchecked Sendable {
                                             displayFrom: displayFrom, firstUTC: displayFrom, boundS: 1, scale: scale))))
     }
 
-    /// Frames at `from + i/fps` below `to`, a keyframe every 2 s. Returns their times.
+    /// The next frame of the stream.
+    func frame(at time: Double, key: Bool) {
+        let position: UInt64 = lock.withLock { _position += 1; return _position }
+        push(.frame(PlaybackFrame(isKeyframe: key, time: time, accessUnit: FakeAccessUnit.make(position))))
+    }
+
+    /// Frames at `from + i/fps` below `to`, a keyframe first and then every `keyInterval` s. Returns their times.
     @discardableResult
-    func frames(from: Double, to: Double, fps: Double = 15) -> [Double] {
+    func frames(from: Double, to: Double, fps: Double = 15, keyInterval: Double = 2) -> [Double] {
         var times: [Double] = []
         var i = 0
         while from + Double(i) / fps < to - 1e-9 {
             let t = from + Double(i) / fps
-            push(.frame(PlaybackFrame(isKeyframe: i % Int(2 * fps) == 0, time: t, accessUnit: Data([0, 0, 0, 1, 0x65]))))
+            frame(at: t, key: i % Int(keyInterval * fps) == 0)
             times.append(t)
             i += 1
         }
