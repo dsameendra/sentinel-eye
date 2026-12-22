@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Fails if any source file under <repo_root>/mac/ imports WebKit or references WKWebView.
-# When run on a git repo root with main or origin/main available, also ensures web/ is untouched.
+# When run on a git repo root with main or origin/main available, also ensures nothing under web/ differs from it,
+# except the repo-relative paths listed in <repo_root>/mac/build/web_diff_allowlist.txt.
 #
 # Usage: bash mac/build/check_no_web.sh [repo_root]
 
@@ -39,6 +40,12 @@ if [[ -d "$ROOT/.git" || -f "$ROOT/.git" ]]; then
 
   if [[ -n "$BASE_REF" ]]; then
     WEB_DIFF="$(git -C "$ROOT" diff --name-only "$BASE_REF" -- web/ || true)"
+    ALLOWLIST_FILE="$ROOT/mac/build/web_diff_allowlist.txt"
+    if [[ -n "$WEB_DIFF" && -f "$ALLOWLIST_FILE" ]]; then
+      # Entries are whole paths: trim each line, drop blanks and comments, then remove exact matches from the diff.
+      ALLOWED="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d' "$ALLOWLIST_FILE")"
+      WEB_DIFF="$(grep -Fxv -e "$ALLOWED" <<<"$WEB_DIFF" || true)"
+    fi
     if [[ -n "$WEB_DIFF" ]]; then
       echo "check_no_web: unexpected changes under web/ relative to $BASE_REF:" >&2
       echo "$WEB_DIFF" >&2

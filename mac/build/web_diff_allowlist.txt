@@ -1,0 +1,19 @@
+# web/ files allowed to differ from main: the approved web fixes U-80, U-81, U-82 and U-83 (PLAN section 1.12).
+# Read by check_no_web.sh (AC-909). One repo-relative path per line (e.g. web/js/example.js).
+# Blank lines and lines starting with '#' are ignored.
+web/css/app.css
+web/index.html
+web/js/events.js
+web/js/live.js
+web/js/main.js
+# A comment-only correction that goes with U-80 (the FEED.maxBytes description).
+web/js/masterclock.js
+web/js/playback.js
+web/js/pwa.js
+web/js/security.js
+web/js/settings.js
+web/js/ui.js
+web/js/wcplayer.js
+web/login.html
+web/pair.html
+web/sw.js
