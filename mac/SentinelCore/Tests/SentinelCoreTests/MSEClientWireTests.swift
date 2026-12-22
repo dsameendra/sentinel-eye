@@ -140,7 +140,9 @@ final class WireServer: @unchecked Sendable {
     var transports: [WireTransport] { lock.withLock { _transports } }
 
     var connection: VerifiedConnection {
-        VerifiedConnection(port: 18996, secret: wireSecret, transportFactory: { _, _, _ in
+        // An answered hello must never time out on a slow machine; a silent one has to, without taking long.
+        let silent = lock.withLock { steps.contains { if case .silentHello = $0 { true } else { false } } }
+        return VerifiedConnection(port: 18996, secret: wireSecret, helloTimeout: .seconds(silent ? 5 : 30), transportFactory: { _, _, _ in
             self.lock.withLock {
                 let step = self.steps.isEmpty ? .accept(frames: Data()) : self.steps.removeFirst()
                 let transport = WireTransport(step)
@@ -216,7 +218,7 @@ struct MSEClientWireTests {
             + wireFrame(0x2, big)
             + wireClose(4401)
         let server = WireServer([.accept(frames: frames)])
-        let events = await wireCollect(wireClient(server))
+        let events = await wireCollect(wireClient(server, stall: .seconds(60)))
 
         #expect(events == [
             .connected(codecHeader: "video/mp4"),
@@ -304,7 +306,7 @@ struct MSEClientWireTests {
     @Test("cancel() closes the socket and the same client can stream again")
     func cancelThenRestart() async throws {
         let server = WireServer([])
-        let live = wireClient(server)
+        let live = wireClient(server, stall: .seconds(60))
         let first = Task { for await _ in live.events() {} }
         while server.transports.first.map({ $0.sent.count < 3 }) ?? true {
             try await Task.sleep(for: .milliseconds(5))
@@ -385,7 +387,7 @@ struct MSEClientDeadlineTests {
         initMessage, moovMessage,
     ])
     func keyframeWait(opening: MSEWireMessage) async {
-        let live = timed([[(0, opening), (400, mediaMessage), (0, done)]], stall: .milliseconds(100), startup: .seconds(10))
+        let live = timed([[(0, opening), (3000, mediaMessage), (0, done)]], stall: .seconds(2), startup: .seconds(30))
         let events = await wireCollect(live)
         #expect(!events.contains(.stalled))
         #expect(events.last == .closed(code: 1000, action: .stopped))
@@ -396,14 +398,14 @@ struct MSEClientDeadlineTests {
         let clock = ContinuousClock()
         let start = clock.now
         let live = timed(
-            [[(0, initMessage), (0, mediaMessage), (600, moovMessage), (600, mediaMessage)]],
-            stall: .seconds(1),
+            [[(0, initMessage), (0, mediaMessage), (2000, moovMessage), (2000, mediaMessage)]],
+            stall: .seconds(3),
             startup: .seconds(30)
         )
         let events = await wireCollect(live)
         #expect(events.filter { $0 == .stalled }.count == 1)
         #expect(events.count == 6)  // four fragments, the stall, the reconnect
-        #expect(start.duration(to: clock.now) < .seconds(10))
+        #expect(start.duration(to: clock.now) < .seconds(25))  // not the startup deadline
     }
 
     @Test("neither the init segment nor text moves the startup deadline")
@@ -411,19 +413,20 @@ struct MSEClientDeadlineTests {
         let text = MSEWireMessage.text("{\"type\":\"mse\",\"value\":\"x\"}")
         let clock = ContinuousClock()
         let start = clock.now
-        let live = timed([[(700, initMessage), (100, text), (1500, mediaMessage)]], stall: .milliseconds(50), startup: .seconds(1))
+        let live = timed([[(3500, initMessage), (500, text), (7500, mediaMessage)]], stall: .milliseconds(50), startup: .seconds(5))
         let events = await wireCollect(live)
         let elapsed = start.duration(to: clock.now)
         #expect(events.contains(.stalled))
-        #expect(elapsed >= .seconds(1) && elapsed < .milliseconds(1600))
+        // Moved by the init segment it would be 3.55 s or 8.5 s, by the text 9 s.
+        #expect(elapsed >= .seconds(5) && elapsed < .seconds(8))
     }
 
     @Test("a reconnect gets the startup deadline again")
     func reconnectStartsUnarmed() async {
         let live = timed(
-            [[(0, mediaMessage)], [(0, initMessage), (400, mediaMessage), (0, done)]],
-            stall: .milliseconds(100),
-            startup: .seconds(10)
+            [[(0, mediaMessage)], [(0, initMessage), (3000, mediaMessage), (0, done)]],
+            stall: .seconds(2),
+            startup: .seconds(30)
         )
         let events = await wireCollect(live, reconnects: 2)
         #expect(events.filter { $0 == .stalled }.count == 1)
