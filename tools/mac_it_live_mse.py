@@ -608,8 +608,39 @@ def backend_is_up(proc: subprocess.Popen, port: int, data_dir: Path, label: str)
         raise SystemExit(1)
 
 
-def stop_backend(proc: subprocess.Popen) -> None:
+def process_table() -> dict[int, tuple[int, str]]:
+    listing = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, check=True)
+    table = {}
+    for line in listing.stdout.splitlines():
+        pid, ppid, command = line.split(None, 2)
+        table[int(pid)] = (int(ppid), command)
+    return table
+
+
+def process_tree(root: int) -> set[tuple[int, str]]:
+    """(pid, command) of root and all its descendants: the backend, go2rtc and whatever go2rtc is running."""
+    table = process_table()
+    tree = {root} & table.keys()
+    while True:
+        more = {pid for pid, (ppid, _) in table.items() if ppid in tree} - tree
+        if not more:
+            return {(pid, table[pid][1]) for pid in tree}
+        tree |= more
+
+
+def survivors(trees: list[set[tuple[int, str]]], grace: float = 5.0) -> list[tuple[int, str]]:
+    deadline = time.monotonic() + grace
+    while True:
+        table = process_table()
+        left = sorted((pid, cmd) for tree in trees for pid, cmd in tree if pid in table and table[pid][1] == cmd)
+        if not left or time.monotonic() >= deadline:
+            return left
+        time.sleep(0.2)
+
+
+def stop_backend(proc: subprocess.Popen, trees: list[set[tuple[int, str]]]) -> None:
     if proc.poll() is None:
+        trees.append(process_tree(proc.pid))  # before the signal: orphans are re-parented and no longer findable
         try:
             os.killpg(proc.pid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
@@ -805,6 +836,7 @@ def main():
     cookie = "u31-it-cookie-" + b64url_unpadded(secrets.token_bytes(18))
     used: set[int] = set()
     procs: list[subprocess.Popen] = []
+    trees: list[set[tuple[int, str]]] = []
 
     try:
         # 5. AC-301: the same streams from a backend without the secret
@@ -824,7 +856,7 @@ def main():
             count = capture_plain_ws(port, stream, captures[stream])
             check(f"no secret: {stream} delivers an init segment and fragments", count > CAPTURE_FRAGMENTS,
                   f"binary messages={count}")
-        stop_backend(proc)
+        stop_backend(proc, trees)
         plain = run_swift("captured", scratch,
                           {f"SENTINEL_IT_MSE_CAPTURE_{n}": str(p) for n, p in captures.items()})
         for stream in STREAMS:
@@ -938,10 +970,12 @@ def main():
 
     finally:
         for p in procs:
-            stop_backend(p)
-        time.sleep(0.5)
-        left = subprocess.run(["pgrep", "-fl", scratch.name], capture_output=True, text=True).stdout.strip()
-        check("no process of this run is left behind", not left, left)
+            stop_backend(p, trees)
+        left = survivors(trees)
+        # Each backend's tree must have held a go2rtc, or an empty snapshot would pass for a clean teardown.
+        seen_go2rtc = [any("go2rtc.yaml" in cmd for _, cmd in tree) for tree in trees]
+        check("no process of this run is left behind", seen_go2rtc == [True, True] and not left,
+              f"go2rtc_in_tree={seen_go2rtc} left={left}")
         shutil.rmtree(scratch, ignore_errors=True)
 
     finish()
