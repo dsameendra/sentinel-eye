@@ -403,7 +403,8 @@ baked into the image).
 The `/ws` live-view proxy never passes a browser's text to go2rtc as received. On every install it accepts only
 `mse`, `webrtc/offer` and `webrtc/candidate` messages, checks their shape (a malformed one closes the socket) and
 rewrites them. It removes the address candidates from an offer, and forwards a candidate only if it names the
-browser's own address or a `.local` name, so a signed-in viewer can't make go2rtc send traffic to an address of
+browser's own address or a `.local` name (only a `.local` name when the request carries
+`X-Forwarded-For`, for example through a reverse proxy), so a signed-in viewer can't make go2rtc send traffic to an address of
 their choosing. The web player needs nothing changed. The same rule applies in Docker.
 
 ### GPU acceleration

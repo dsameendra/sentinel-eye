@@ -874,8 +874,9 @@ string `value`, with no other or duplicate key in any case; anything else closes
 one over 64 KiB. Only `mse`, `webrtc/offer` and `webrtc/candidate` are forwarded, re-serialised; other types and
 binary frames are dropped and the socket stays open. Offers lose every `a=candidate` line. A candidate is forwarded
 only if it is a UDP `typ host` one for the socket's peer IP (never loopback) or a `.local` name, optionally followed
-by the `generation`, `ufrag`, `network-id` or `network-cost` attributes browsers add. No `X-Forwarded-For` or similar
-header is read. Docker needs no mode switch: the rule is the same there, where the peer may be the bridge gateway and
+by the `generation`, `ufrag`, `network-id` or `network-cost` attributes browsers add. No forwarded address is used: uvicorn's defaults
+(`run.sh`, Docker) take a loopback peer's address from `X-Forwarded-For`, so when that header is present only
+`.local` candidates are forwarded. Docker needs no mode switch: the rule is the same there, where the peer may be the bridge gateway and
 a phone sends a `.local` name. With the secret set and LAN access off, only `mse` is forwarded.
 
 ## Settings redaction for non-admins

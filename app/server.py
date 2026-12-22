@@ -1210,7 +1210,9 @@ async def ws_proxy(ws: WebSocket, src: str):
         return
     await ws.accept()
     tracked = _ws_track(p, ws)
-    peer_ip = ws.client.host if ws.client else None   # the socket's own peer: no X-Forwarded-For
+    # run.sh and Docker use uvicorn's defaults, which replace a loopback peer's address with whatever
+    # X-Forwarded-For says. With that header there is no address to trust, so only .local candidates pass.
+    peer_ip = ws.client.host if ws.client and "x-forwarded-for" not in ws.headers else None
     allowed_types = _WS_SIGNALLING_TYPES
     try:
         if appsecret.enabled():
