@@ -432,7 +432,7 @@ final class AppModel {
         do {
             // Explicitly, before the Keychain is read or anything is asked: `bootstrap` can't tell the cases apart.
             _ = try await connection.verifyForRequest()
-        } catch VerifiedConnectionError.unverified {
+        } catch let error as VerifiedConnectionError where error.failedToProveItself {
             send(.handshakeFailed(generation: generation))
             return
         } catch let VerifiedConnectionError.ownerUnknown(_, cause) {

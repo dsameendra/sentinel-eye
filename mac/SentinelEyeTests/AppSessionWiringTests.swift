@@ -142,6 +142,51 @@ final class AppSessionWiringTests: XCTestCase {
 }
 
 @MainActor
+final class SilentBackendTests: XCTestCase {
+    /// Refuses the connection, or accepts it and never says a word.
+    private final class MuteTransport: LoopbackTransport, @unchecked Sendable {
+        let options: LoopbackTransportOptions
+        let refuses: Bool
+        let localEndpoint: HelloProof.Endpoint? = .init(host: "127.0.0.1", port: 50_000)
+        let remoteEndpoint: HelloProof.Endpoint? = .init(host: "127.0.0.1", port: 5)
+        var state: LoopbackTransportState { .ready }
+
+        init(options: LoopbackTransportOptions, refuses: Bool) {
+            self.options = options
+            self.refuses = refuses
+        }
+
+        func start() async throws {
+            if refuses { throw VerifiedConnectionError.connectionClosed }
+        }
+
+        func send(_: Data) async throws {}
+        func close() async {}
+        func receive(maximumLength _: Int) async throws -> Data {
+            try await Task.sleep(for: .seconds(60))
+            return Data()
+        }
+    }
+
+    func testABackendThatDoesNotAnswerTheHelloIsReported() async {
+        for refuses in [true, false] {
+            let connection = VerifiedConnection(
+                port: 5, secret: .generate(), helloTimeout: .milliseconds(50),
+                transportFactory: { _, _, options in MuteTransport(options: options, refuses: refuses) }
+            )
+            let session = SessionStore(apiClient: APIClient(connection: connection), keychain: MemoryKeychain())
+            var reported = 0
+            var outcomes = 0
+            session.onUnverifiedBackend = { reported += 1 }
+            session.onLaunchOutcome = { _ in outcomes += 1 }
+            await session.refresh()
+            XCTAssertEqual(reported, 1, "refuses: \(refuses)")
+            XCTAssertEqual(outcomes, 0, "it must not pass for a network problem")
+        }
+    }
+}
+
+@MainActor
 private final class OutcomeRecorder {
     var outcomes: [LaunchOutcome] = []
 }

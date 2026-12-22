@@ -215,6 +215,21 @@ private final class Counter: @unchecked Sendable {
     func increment() { lock.withLock { count += 1 } }
 }
 
+@Suite("Which connection errors speak against the backend")
+struct FailedProofTests {
+    @Test func silenceAndWrongAnswersDoButAnUnreadableOwnerDoesNot() {
+        #expect(VerifiedConnectionError.unverified(port: 5, reason: "").failedToProveItself)
+        #expect(VerifiedConnectionError.unanswered(port: 5, reason: "").failedToProveItself)
+        let others: [VerifiedConnectionError] = [
+            .ownerUnknown(port: 5, cause: .noListener), .ownerUnknown(port: 5, cause: .unreadable),
+            .connectionClosed, .invalidRequest(""), .timeout,
+        ]
+        for error in others { #expect(!error.failedToProveItself) }
+        // The live client may try again: nothing was sent, and the next look may find our engine.
+        #expect(!VerifiedConnectionError.ownerUnknown(port: 5, cause: .unreadable).isFinal)
+    }
+}
+
 @Suite("Orphan sweep: TERM, then KILL")
 struct OrphanSweepFinishTests {
     private let stubborn = ChildProcessIdentity(pid: 10, startTime: 1)

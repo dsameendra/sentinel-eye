@@ -123,7 +123,7 @@ public final class SessionStore {
     /// True when the hello failed; the owner has been told and the caller should not show its own error.
     @discardableResult
     func reportIfUnverified(_ error: any Error, from client: APIClient) -> Bool {
-        guard case .unverified? = error as? VerifiedConnectionError else { return false }
+        guard let error = error as? VerifiedConnectionError, error.failedToProveItself else { return false }
         if client === apiClient { onUnverifiedBackend?() }
         return true
     }

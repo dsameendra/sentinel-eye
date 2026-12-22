@@ -11,9 +11,9 @@ App composition root (AC-020, AC-028, AC-103, AC-104, AC-107..AC-109, AC-202, AC
 
 ```
 fdb0f8585fc2b11157b310ab94337b19df1b4e8b70634e752eac2d950573ef17  mac/SentinelCore/Tests/SentinelCoreTests/LaunchFlowTests.swift
-07003b316217bb62c0b4127418fdce913ca88844b13381975d31466deddb987f  mac/SentinelCore/Tests/SentinelCoreTests/LaunchSupportTests.swift
+96985baf5f3697eb9ae2ace230799c56fe8253facf426dde64116cefb4d24442  mac/SentinelCore/Tests/SentinelCoreTests/LaunchSupportTests.swift
 7fb84df0cabbf2a9eea3948cda8dea4716a84ca2371d6a5497c81bc9a08a7403  mac/SentinelCore/Tests/SentinelCoreTests/ListenerLookupLiveTests.swift
-d98fb9032dd7a504a98d9fca73439125235b1687f5c4a9f6a4aabc6ea601bd10  mac/SentinelEyeTests/AppSessionWiringTests.swift
+c1bec92726991240562b7291012c262eafcd69516b8a6ec5081def7caff0fa08  mac/SentinelEyeTests/AppSessionWiringTests.swift
 ce74f1f82de616e84083667c656bdb861bbe824d13c0abb83073977c4529c91a  mac/SentinelEyeUITests/StubBackedTestCase.swift
 9f7424c7a083b9e0c9c548ca758d3ca8da0d53185e84daa0a96f158b0bf4ca1e  mac/SentinelEyeUITests/SignInTests.swift
 823b25bbdbe1d605bad2598e96b5a7761582d9658960469a7ea42584a465d127  mac/SentinelEyeUITests/ShellRoleTests.swift
@@ -29,3 +29,4 @@ Logged changes (U-INT review, round 1; all to this unit's own tests):
 - `AppSessionWiringTests`: `socketClosed` takes the cookie the socket was opened with; a socket of a replaced session is ignored.
 - `LaunchSupportTests`: new cases for the log tail, listener classification, unknown owners, the second half of the sweep and answers to a replaced session.
 - `test_go2rtc_lsof.py`: covers `ifconfig`; `_lsof()` became `_system_tool()`.
+- After merging U-31: `FailedProofTests` and `SilentBackendTests` keep its `.unanswered` hello on the "isn't the video engine" path.
