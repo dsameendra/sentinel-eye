@@ -21,6 +21,7 @@ ce74f1f82de616e84083667c656bdb861bbe824d13c0abb83073977c4529c91a  mac/SentinelEy
 61e07c52c7dc23a8a24f8395e6216b283616640c9d2b6100432db7aad68645ff  tools/test_go2rtc_lsof.py
 65f719bdd1c60277466740520faa65f4da5dd5a29755ed3e5b5cc34445d5a14a  mac/SentinelEyeUITests/MissingBackendTests.swift
 4c8eeded5bb3c4f967f529ae40e6ce44905cb42cd6e4727a794809a25245e2d1  mac/SentinelEyeTests/OrphanSweepAppTests.swift
+88446e6533e1bb3aafb723890d17a498265ddb387a0b7826d878e148b3ddfefe  mac/SentinelEyeUITests/QuitTests.swift
 ```
 
 Logged changes (U-INT review, round 1; all to this unit's own tests):
