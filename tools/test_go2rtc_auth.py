@@ -77,7 +77,7 @@ log:
 streams:
   c1_sub: "rtsp://u:p@192.0.2.10:554/Streaming/Channels/102"
   c1_main: "rtsp://u:p@192.0.2.10:554/Streaming/Channels/101"
-  c1_main_h264: "ffmpeg:rtsp://u:p@192.0.2.10:554/Streaming/Channels/101#video=h264"
+  c1_main_h264: "ffmpeg:c1_main#video=h264"
 preload:
   c1_sub: video
 '''
