@@ -23,6 +23,7 @@ final class TileSoakTests: XCTestCase {
         let origin = ContinuousClock.now
         let tallies = (0..<tiles).map { _ in Tally() }
         var pipelines: [TilePipeline] = []
+        var streams: [[CountingStream]] = Array(repeating: [], count: tiles)
         for (index, tally) in tallies.enumerated() {
             let connection = VerifiedConnection(port: try XCTUnwrap(.init(port)), secret: try AppSecret(secret))
             let name = "t\(index + 1)_sub"
@@ -31,7 +32,7 @@ final class TileSoakTests: XCTestCase {
                 now: { ContinuousClock.now - origin },
                 decoderFactory: TallyFactory(tally: tally, software: software),
                 makeStream: { _, onConfig, onSample in
-                    LiveStream(
+                    let stream = CountingStream(LiveStream(
                         connection: connection,
                         config: MSEClientConfig(streamName: name),
                         onConfig: onConfig,
@@ -39,7 +40,9 @@ final class TileSoakTests: XCTestCase {
                             tally.update { $0.received += 1 }
                             onSample(sample)
                         }
-                    )
+                    ))
+                    streams[index].append(stream)
+                    return stream
                 },
                 onToast: { _ in }
             ))
@@ -74,7 +77,10 @@ final class TileSoakTests: XCTestCase {
                     errors: last.errors,
                     hardware: last.hardware,
                     pictureTimes: last.pictureTimes,
-                    status: pipelines[index].status.rawValue
+                    status: pipelines[index].status.rawValue,
+                    starts: streams[index].map(\.starts).reduce(0, +),
+                    streamState: streams[index].last.map { String(describing: $0.live.state) } ?? "",
+                    streamError: streams[index].last?.lastError ?? ""
                 )
             }
         )
@@ -92,10 +98,33 @@ private struct Report: Encodable {
         var hardware: [Bool]       // per session, what VideoToolbox really used
         var pictureTimes: [Double] // Unix time, to find the gap around a go2rtc kill
         var status: String
+        var starts: Int            // stream start() calls: 1 plus the tile's own restarts
+        var streamState: String    // of the newest stream, to explain a tile that did not come back
+        var streamError: String    // synthetic rig only, so there is nothing to redact
     }
 
     var becameLive: Bool
     var tiles: [Tile]
+}
+
+/// LiveStream with its restarts counted.
+@MainActor
+private final class CountingStream: TileStream {
+    let live: LiveStream
+    private(set) var starts = 0
+
+    init(_ live: LiveStream) { self.live = live }
+
+    var lastError: String? { live.lastError }
+    var isTerminal: Bool { live.isTerminal }
+    var isReconnecting: Bool { live.isReconnecting }
+
+    func start() {
+        starts += 1
+        live.start()
+    }
+
+    func stop() { live.stop() }
 }
 
 private struct Counts {

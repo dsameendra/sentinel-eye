@@ -54,8 +54,11 @@
 //     inside the call that decides to fall back.
 //   * A completion is processed on whatever thread delivers it, before the completion returns. A fake calls it inside
 //     decode on the calling thread; VideoToolbox calls it on its own thread WHILE decode is still blocked, so no lock
-//     that the completion handler takes may be held across session.decode (that deadlocks).
+//     that the completion handler takes may be held across session.decode OR session.invalidate (that deadlocks:
+//     decode on the stream's thread waits for the callback while the main thread invalidates).
 //   * A completion from a session that has since been replaced is ignored.
+//   * A fallback is sticky for the decoder: configuring it again with the same config (LiveStream delivers one after
+//     every reconnect) must not ask for hardware again.
 //
 // `mac/SentinelEye/Live/TileView.swift`
 //
@@ -68,6 +71,8 @@
 //   extension LiveStream: TileStream
 //   // Stream callbacks feed the decoder on the thread that calls them (LiveStream: off the main actor, one at a
 //   // time); only UI state hops to the main actor.
+//   // A config from the current stream means it has just (re)connected: the pipeline reports that to the machine
+//   // (TileStatusMachine.streamReconnected), so the stream's own 12 s restart is not repeated by the tile.
 //   typealias TileStreamMaker = @MainActor (_ quality: TileQuality,
 //       _ onConfig: @escaping @Sendable (FMP4Config) -> Void,
 //       _ onSample: @escaping @Sendable (FMP4Sample) -> Void) -> any TileStream
@@ -328,6 +333,17 @@ final class DecoderTests: XCTestCase {
         XCTAssertEqual(rig.decoder.statistics.errors, errors)
     }
 
+    func testTheSameConfigAfterAFallbackStaysInSoftware() {
+        let rig = rig()
+        rig.factory.set(hardware: .silent)
+        rig.feed(milliseconds: 2200)
+        XCTAssertEqual(rig.decoder.mode, .software)
+        rig.decoder.configure(Media.config(.h264))  // what a reconnect delivers
+        rig.decoder.decode(Media.sample(1000, keyframe: true))
+        XCTAssertEqual(rig.decoder.mode, .software)
+        XCTAssertEqual(rig.factory.requestedHardware.filter { $0 }.count, 1)
+    }
+
     func testSoftwareFailuresDoNotLoopOrReturnToHardware() {
         let rig = rig()
         rig.factory.set(hardware: .fail, software: .fail)
@@ -341,6 +357,29 @@ final class DecoderTests: XCTestCase {
         rig.factory.set(hardware: .fail)
         rig.feed(milliseconds: 120)
         XCTAssertEqual(rig.factory.requestedHardware, [true, false])
+    }
+
+    // MARK: threading (VideoToolbox calls back on its own thread while decode or invalidate is blocked)
+
+    func testACompletionFromAnotherThreadDuringDecodeDoesNotDeadlock() {
+        let rig = rig()
+        rig.factory.set(hardware: .pictureFromAnotherThread)
+        rig.step(keyframe: true)
+        XCTAssertEqual(rig.factory.sessions[0].blockedCompletions, 0, "a lock was held across decode")
+        XCTAssertEqual(rig.pictures.count, 1)
+    }
+
+    func testACompletionFromAnotherThreadDuringInvalidateDoesNotDeadlock() {
+        for leave in [{ (decoder: VideoDecoder) in decoder.invalidate() },
+                      { decoder in decoder.configure(Media.config(.h265)) }] {
+            let rig = rig()
+            rig.factory.set(hardware: .silent)
+            rig.step(keyframe: true)
+            rig.factory.sessions[0].completesDuringInvalidate()
+            leave(rig.decoder)
+            XCTAssertTrue(rig.factory.sessions[0].invalidated)
+            XCTAssertEqual(rig.factory.sessions[0].blockedCompletions, 0, "a lock was held across invalidate")
+        }
     }
 
     // MARK: real VideoToolbox on synthetic clips
@@ -508,6 +547,23 @@ final class TilePipelineTests: XCTestCase {
         pipeline.stop()
     }
 
+    func testAStreamThatJustReconnectedIsNotRestartedAgain() async throws {
+        let pipeline = pipeline()
+        clock.advance(.milliseconds(11_900))
+        await streams[0].deliverConfig()  // the stream restarted itself: init segment at once, no picture yet
+        try await Task.sleep(for: .milliseconds(200))  // let the main actor take it in
+        clock.advance(.milliseconds(101))  // 12.001 s without a picture
+        pipeline.tick()
+        XCTAssertEqual(starts, 1)
+        clock.advance(.milliseconds(11_898))  // 23.899 s
+        pipeline.tick()
+        XCTAssertEqual(starts, 1)
+        clock.advance(.milliseconds(2))  // more than 12 s after that reconnect
+        pipeline.tick()
+        XCTAssertEqual(starts, 2)
+        pipeline.stop()
+    }
+
     func testResumeReconnectsAtOnce() {
         let pipeline = pipeline()
         clock.advance(.seconds(1))
@@ -631,7 +687,7 @@ private final class VirtualClock: @unchecked Sendable {
     }
 }
 
-private enum Behaviour: Sendable { case picture, silent, fail, drop }
+private enum Behaviour: Sendable { case picture, silent, fail, drop, pictureFromAnotherThread }
 
 private struct CreationFailed: Error {}
 
@@ -681,6 +737,10 @@ private final class FakeSession: VideoDecodeSession, @unchecked Sendable {
         self.usesHardware = usesHardware
     }
 
+    private let completingOnInvalidate = Box(false)
+    private let blocked = Box(0)
+
+    var blockedCompletions: Int { blocked.value }
     var samples: [FMP4Sample] { log.value.samples }
     var invalidated: Bool { log.value.dead }
 
@@ -694,10 +754,28 @@ private final class FakeSession: VideoDecodeSession, @unchecked Sendable {
         case .fail: completion(.failed(-12909))
         case .drop: completion(.dropped)
         case .silent: break
+        case .pictureFromAnotherThread: deliverElsewhere(.picture(Media.picture(sample.pts)), to: completion)
         }
     }
 
-    func invalidate() { log.update { $0.dead = true } }
+    func invalidate() {
+        log.update { $0.dead = true }
+        if completingOnInvalidate.value, let completion = log.value.completions.last {
+            deliverElsewhere(.picture(Media.picture(0)), to: completion)
+        }
+    }
+
+    func completesDuringInvalidate() { completingOnInvalidate.update { $0 = true } }
+
+    /// Like VideoToolbox: the callback runs on another thread and this call waits for it to return.
+    private func deliverElsewhere(_ output: DecodeOutput, to completion: @escaping @Sendable (DecodeOutput) -> Void) {
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            completion(output)
+            done.signal()
+        }
+        if done.wait(timeout: .now() + 2) == .timedOut { blocked.update { $0 += 1 } }
+    }
 
     /// Calls the newest completion this session was handed, as a late VideoToolbox callback would.
     func complete(_ output: DecodeOutput) { log.value.completions.last?(output) }

@@ -57,7 +57,8 @@ def run_child_backend(port: int, ffmpeg_bin: str):
     import server
 
     camera = (f"exec:{ffmpeg_bin} -hide_banner -loglevel error -re -f lavfi -i testsrc=size=320x240:rate={FPS} "
-              f"-c:v libx264 -preset ultrafast -tune zerolatency -g {FPS} -pix_fmt yuv420p -f rtsp {{output}}")
+              f"-c:v libx264 -preset ultrafast -tune zerolatency -g {FPS} -pix_fmt yuv420p "
+              f"-rtsp_transport tcp -f rtsp {{output}}")
     original = g2.source_for
 
     def synthetic(settings_obj, ch, kind="sub", **kwargs):
@@ -142,6 +143,16 @@ def build(derived: Path) -> bool:
     return code == 0
 
 
+def kill_test_hosts(derived: Path) -> None:
+    """A hung test host is not in xcodebuild's process group; only those built into our DerivedData are ours."""
+    for pid, (_, command) in rig.process_table().items():
+        if command.startswith(str(derived / "Build")) and "SentinelEye.app/Contents/MacOS" in command:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 def wait_for_file(path: Path, proc: subprocess.Popen, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -166,8 +177,11 @@ def judge(report: dict, args, software: bool, seconds: int, killed_at: float | N
     summary = [{k: v for k, v in tile.items() if k != "pictureTimes"} for tile in tiles]
     check(f"all {args.tiles} tile(s) became live", report["becameLive"] and len(tiles) == args.tiles, summary)
     check("0 decode errors", all(not tile["errors"] for tile in tiles), [tile["errors"][:5] for tile in tiles])
-    check("every tile is live at the end", all(tile["status"] == "live" for tile in tiles),
-          [tile["status"] for tile in tiles])
+    stuck = [f"t{n}: {t['status']} starts={t['starts']} {t['streamState']} {' '.join(t['streamError'].split())[:400]}"
+             for n, t in enumerate(tiles, 1) if t["status"] != "live"]
+    check("every tile is live at the end", not stuck, "see below")
+    for line in stuck:
+        print(f"     {line}")
     playing = seconds - (10 if killed_at else 0)
     minimum = playing if software else int(0.95 * FPS * playing)
     check(f"every tile decoded at least {minimum} pictures in {seconds} s",
@@ -272,6 +286,7 @@ def main():
         if runner and runner.poll() is None:
             os.killpg(runner.pid, signal.SIGKILL)
             runner.wait()
+            kill_test_hosts(derived)
         if backend:
             rig.stop_backend(backend, trees)
             left = rig.survivors(trees)
