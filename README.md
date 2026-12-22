@@ -490,7 +490,8 @@ password changed later.
 | Recorder connection, channels, all settings, accounts | | | ✅ |
 
 The server enforces this on every request and WebSocket; the interface just hides what you can't use. A
-viewer's copy of the settings doesn't include the recorder's address or login.
+viewer's or operator's copy of the settings doesn't include the recorder's address or login, and the channel
+stream path overrides are blank (they can carry a token).
 
 - **Two-factor authentication:** each person can turn it on from the account menu (any authenticator app),
   with ten single-use recovery codes. **Require two-factor for admins** makes it mandatory for them.

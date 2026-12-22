@@ -877,3 +877,10 @@ only if it is a UDP `typ host` one for the socket's peer IP (never loopback) or 
 by the `generation`, `ufrag`, `network-id` or `network-cost` attributes browsers add. No `X-Forwarded-For` or similar
 header is read. Docker needs no mode switch: the rule is the same there, where the peer may be the bridge gateway and
 a phone sends a `.local` name. With the secret set and LAN access off, only `mse` is forwarded.
+
+## Settings redaction for non-admins
+
+`GET /api/settings` gives viewers and operators (signed in or through a trusted network) only `channel_zero` and
+`configured` for the connection, and returns each channel's `sub_path`, `main_path` and `playback_path` as `""`,
+because a free-form path can carry a token (`docs/mac/PARITY.md` B-009). Admins, including a no-accounts install, get
+the saved values. Only the response is changed, never the stored settings.

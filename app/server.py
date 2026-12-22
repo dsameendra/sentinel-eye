@@ -231,6 +231,8 @@ def get_settings(request: Request):
     if not request.state.principal.can("admin"):
         # What the live grid needs, and nothing about the recorder itself.
         d["connection"] = {"channel_zero": d["connection"]["channel_zero"], "configured": bool(current().connection.host)}
+        for ch in d["channels"]:   # path overrides are free-form and can carry a token in their query string
+            ch.update(sub_path="", main_path="", playback_path="")
     return d
 
 
