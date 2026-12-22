@@ -15,7 +15,7 @@ public final class LiveStream {
         case reconnecting(attempt: Int, delay: Duration)
         /// Terminal: the session is no longer valid (4401 or HTTP 401).
         case authRequired
-        /// Close 4403. The stream keeps retrying; this holds until a connection succeeds.
+        /// Terminal: the role may not watch this stream (4403).
         case forbidden
         /// Terminal: nothing retries until `start()` is called again.
         case failed(String)
@@ -137,9 +137,7 @@ public final class LiveStream {
             if action == .authRequired { state = .authRequired }
             if action == .forbidden { state = .forbidden }
         case let .reconnecting(attempt, delay):
-            if state != .forbidden {
-                state = .reconnecting(attempt: attempt, delay: delay)
-            }
+            state = .reconnecting(attempt: attempt, delay: delay)
         case let .failed(message):
             state = .failed(message)
         case .fragment:
