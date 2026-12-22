@@ -205,8 +205,6 @@ def run(scratch):
               all(st[k][x] == "ValueError" for x in ("sub", "main", "h264")) and
               not any(c in st[k].get("msg", "") for c in (paths[k][0], paths[k][1], paths[k][2]) if len(c) > 2),
               st[k])
-    check("set: unencrypted recorder's rtsp:// strings unchanged by the secret", st["rtsp"] == un["rtsp"] and
-          st["rtsp"]["main"].startswith("rtsp://"), st["rtsp"])
     import yaml
     parsed = yaml.safe_load(st["render_spaced"])
     prev_secret = os.environ.get("SENTINEL_APP_SECRET")
@@ -215,6 +213,7 @@ def run(scratch):
         sys.path.insert(0, str(APP))
         import appsecret
         internal = appsecret.internal_stream_name
+        internal_main = internal("c1_main")
         exp_streams = {internal(f"c1_{n}"): trio(paths["spaced"], dq)[t]
                        for n, t in (("sub", "sub"), ("main", "main"), ("main_h264", "h264"))}
         exp_preload = {internal("c1_sub"): "video"}
@@ -223,6 +222,10 @@ def run(scratch):
             os.environ.pop("SENTINEL_APP_SECRET", None)
         else:
             os.environ["SENTINEL_APP_SECRET"] = prev_secret
+    check("set: unencrypted recorder keeps main rtsp:// and chains h264 via internal stream name",
+          st["rtsp"]["main"] == un["rtsp"]["main"]
+          and st["rtsp"]["main"].startswith("rtsp://")
+          and st["rtsp"]["h264"].startswith(f"ffmpeg:{internal_main}#video=h264"), st["rtsp"])
     check("set: render_config carries the quoted strings",
           isinstance(parsed, dict) and parsed.get("streams") == exp_streams and parsed.get("preload") == exp_preload,
           st["render_spaced"])
