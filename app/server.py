@@ -1,5 +1,5 @@
 """Sentinel Eye web server: UI, settings API, connection test, and a WebSocket proxy to go2rtc."""
-import asyncio, base64, datetime, json, re, threading
+import asyncio, base64, datetime, ipaddress, json, logging, re, threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -28,6 +28,7 @@ import recorder_guard
 import settings as cfg
 import thumbnails
 import timebase
+import go2rtc
 from go2rtc import API_PORT, Go2rtc, desired_streams
 from playback_service import PlaybackService
 
@@ -1088,6 +1089,105 @@ async def playback_ws(ws: WebSocket, channel: str, start: str, speed: str = "1")
 
 # ------------------------------------------------------------------ WebSocket proxy to go2rtc
 
+_ws_log = logging.getLogger("sentinel.ws")
+_DISALLOWED_CAND_IPS = {"127.0.0.1", "0.0.0.0", "::", "::1"}
+_MDNS_LOCAL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local")
+_WS_MAX_CLIENT_MSG_BYTES = 64 * 1024
+
+
+def _parse_ws_client_message(raw_text: str) -> tuple[str, str | None]:
+    """Parse a client /ws JSON message strictly; raise ValueError on any shape violation.
+
+    Rejects duplicate keys in exact OR different case (e.g. "type" + "Type"), non-dict roots,
+    keys outside {"type", "value"} (case-insensitive), missing "type", non-string values,
+    or NUL bytes in type/value.
+    """
+    def _hook(pairs):
+        out = {}
+        for k, v in pairs:
+            kl = k.lower()
+            if kl in out:
+                raise ValueError("duplicate key")
+            out[kl] = v
+        return out
+
+    try:
+        obj = json.loads(raw_text, object_pairs_hook=_hook)
+    except (TypeError, ValueError):
+        raise ValueError("invalid json") from None
+    if type(obj) is not dict:
+        raise ValueError("message must be a JSON object")
+    if not set(obj.keys()) <= {"type", "value"} or "type" not in obj:
+        raise ValueError("unexpected message keys")
+    t = obj["type"]
+    v = obj.get("value")
+    if type(t) is not str or "\x00" in t:
+        raise ValueError("type must be a string without NUL")
+    if "value" in obj and (type(v) is not str or "\x00" in v):
+        raise ValueError("value must be a string without NUL")
+    return t, v
+
+
+def _strip_sdp_candidates(sdp: str) -> str:
+    """Strip every a=candidate: and a=remote-candidates: line (case-insensitive, allowing leading ws),
+    preserving line endings and all other lines (including a=end-of-candidates)."""
+    return "".join(
+        line for line in sdp.splitlines(keepends=True)
+        if not line.lstrip().lower().startswith(("a=candidate:", "a=remote-candidates:"))
+    )
+
+
+def _is_allowed_ice_candidate(candidate_str: str, peer_ip: str | None) -> bool:
+    """Allow only UDP host ICE candidates for the connected peer's IP or a single-label .local mDNS hostname."""
+    if type(candidate_str) is not str:
+        return False
+    if any(ch in candidate_str for ch in ("\r", "\n", "\x00")):
+        return False
+    s = candidate_str.strip()
+    if s.lower().startswith("a=candidate:"):
+        s = s[len("a=candidate:"):]
+    elif s.lower().startswith("candidate:"):
+        s = s[len("candidate:"):]
+    else:
+        return False
+    parts = s.split(" ")
+    # foundation component transport priority address port typ host (no trailing extensions)
+    if len(parts) != 8:
+        return False
+    component = parts[1]
+    transport = parts[2].lower()
+    priority_s = parts[3]
+    address = parts[4]
+    port_s = parts[5]
+    typ_kw = parts[6].lower()
+    cand_type = parts[7].lower()
+    if component not in ("1", "2"):
+        return False
+    if transport != "udp" or typ_kw != "typ" or cand_type != "host":
+        return False
+    if not (priority_s.isascii() and priority_s.isdigit()):
+        return False
+    if not 0 <= int(priority_s) <= 4294967295:
+        return False
+    if not (port_s.isascii() and port_s.isdigit()):
+        return False
+    if not 1 <= int(port_s) <= 65535:
+        return False
+    addr_lower = address.lower()
+    if addr_lower.endswith(".local"):
+        return _MDNS_LOCAL_RE.fullmatch(addr_lower) is not None
+    if not peer_ip:
+        return False
+    try:
+        cand_ip = ipaddress.ip_address(address)
+        conn_ip = ipaddress.ip_address(peer_ip)
+    except ValueError:
+        return False
+    if str(cand_ip) in _DISALLOWED_CAND_IPS or cand_ip.is_loopback or cand_ip.is_unspecified:
+        return False
+    return cand_ip == conn_ip
+
+
 @app.websocket("/ws")
 async def ws_proxy(ws: WebSocket, src: str):
     p = await _ws_admit(ws, "viewer")
@@ -1102,17 +1202,71 @@ async def ws_proxy(ws: WebSocket, src: str):
         return
     await ws.accept()
     tracked = _ws_track(p, ws)
+    secret_on = appsecret.enabled()
     try:
-        async with websockets.connect(f"ws://127.0.0.1:{API_PORT}/api/ws?src={quote(src)}", max_size=None) as up:
+        if secret_on:
+            g = state["go2rtc"]
+            sock_path = g.socket_path() if g else None
+            if not sock_path:
+                return
+            internal_src = appsecret.internal_stream_name(src)
+            auth_header = g._auth_header()
+            lan_on = await run_in_threadpool(go2rtc.lan_state, go2rtc.WEBRTC_HOST)
+            allowed_types = {"mse", "webrtc/offer", "webrtc/candidate"} if lan_on else {"mse"}
+            peer_ip = ws.client.host if ws.client else None
+            upstream = websockets.unix_connect(
+                sock_path,
+                f"ws://localhost/api/ws?src={quote(internal_src)}",
+                additional_headers={"Authorization": auth_header},
+                origin="http://localhost",
+                max_size=None,
+            )
+        else:
+            upstream = websockets.connect(f"ws://127.0.0.1:{API_PORT}/api/ws?src={quote(src)}", max_size=None)
+        async with upstream as up:
             async def c2u():
+                logged_drop = False
+
+                def _note_drop(reason: str):
+                    nonlocal logged_drop
+                    if not logged_drop:
+                        logged_drop = True
+                        _ws_log.warning("ws proxy dropped disallowed client signalling message (%s)", reason)
+
                 while True:
                     m = await ws.receive()
                     if m["type"] == "websocket.disconnect":
                         return
-                    if m.get("text") is not None:
-                        await up.send(m["text"])
-                    elif m.get("bytes") is not None:
-                        await up.send(m["bytes"])
+                    if not secret_on:
+                        if m.get("text") is not None:
+                            await up.send(m["text"])
+                        elif m.get("bytes") is not None:
+                            await up.send(m["bytes"])
+                        continue
+                    if m.get("bytes") is not None:
+                        _note_drop("binary")
+                        continue
+                    raw = m.get("text")
+                    if raw is None:
+                        continue
+                    if len(raw.encode("utf-8")) > _WS_MAX_CLIENT_MSG_BYTES:
+                        await ws.close(code=1008)
+                        return
+                    try:
+                        t, v = _parse_ws_client_message(raw)
+                    except ValueError:
+                        await ws.close(code=1008)
+                        return
+                    if t not in allowed_types:
+                        _note_drop("type")
+                        continue
+                    if t == "webrtc/offer" and v is not None:
+                        v = _strip_sdp_candidates(v)
+                    elif t == "webrtc/candidate":
+                        if not v or not _is_allowed_ice_candidate(v, peer_ip):
+                            _note_drop("candidate")
+                            continue
+                    await up.send(json.dumps({"type": t} if v is None else {"type": t, "value": v}))
 
             async def u2c():
                 async for m in up:
