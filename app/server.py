@@ -113,7 +113,9 @@ def _public_ws_frame(text: str) -> str | None:
     except (ValueError, AttributeError, RecursionError):
         return None
     prefix = _GO2RTC_ERROR_PREFIX.match(value)
-    reason = "codecs not matched" if re.search(r"codecs? not matched", value) else "stream unavailable"
+    # "unreachable" is the word tile.js reads as "Can't reach the camera". One wording for every other failure:
+    # telling them apart would tell a non-admin what the recorder said.
+    reason = "codecs not matched" if re.search(r"codecs? not matched", value) else "stream unreachable"
     return json.dumps({"type": "error", "value": f"{prefix.group(0)} {reason}" if prefix else reason})
 
 

@@ -889,7 +889,8 @@ the saved values. Only the response is changed, never the stored settings.
 
 Error text from the recorder side can name the same things, so `app/server.py` hides it from non-admins on every
 surface that carries it: `error` frames on `/ws` (a leading `mse:` / `webrtc/offer:` stays, because the web player
-matches it, as does "codecs not matched"), `error` on `/api/playback/ws`, the thumbnail `503` and an export job's
+matches it, as does "codecs not matched"; everything else becomes "stream unreachable", which the live tile shows as
+"Can't reach the camera"), `error` on `/api/playback/ws`, the thumbnail `503` and an export job's
 `error`. A message reaches them only when the whole of it is one of the app's own sentences (recorder lockout, too
 many cameras at this speed, all playback sessions busy, and the fixed thumbnail and export reasons; `_SAFE_ERRORS`).
 A new sentence is hidden until it is added there. Admins, and an install with sign-in off, see errors as before.
