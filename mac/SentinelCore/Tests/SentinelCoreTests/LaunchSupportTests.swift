@@ -31,6 +31,32 @@ struct BackendBundleLayoutTests {
     }
 }
 
+@Suite("go2rtc path handed to the backend")
+struct Go2rtcPathTests {
+    private func spec(go2rtc: String) -> GuardianLaunchSpec {
+        GuardianLaunchBuilder.build(GuardianLaunchConfig(
+            pythonPath: "/r/python", launchPyPath: "/r/launch.py", guardianPyPath: "/r/guardian.py", appPID: 1,
+            graceSeconds: 8, serverPort: 50001, lanBindAddress: nil, webrtcPort: 50002, webrtcBind: "127.0.0.1",
+            dataDirectory: "/d", bundleFFmpegPath: "/r/bin/ffmpeg", bundleFFprobePath: "/r/bin/ffprobe",
+            go2rtcPath: go2rtc, version: "1", appSecret: AppSecret.generate().rawValue,
+            bundleResourcesBinPath: "/r/bin", homeDirectory: "/h", temporaryDirectory: "/t/"
+        ))
+    }
+
+    // app/binpath.py refuses any path with whitespace, so an app in "/My Apps" needs a link to it.
+    @Test func aPathWithSpacesGoesThroughALink() {
+        let linked = spec(go2rtc: "/My Apps/bin/go2rtc")
+        #expect(linked.environment["SENTINEL_GO2RTC"] == "/t/sentinel-eye-bin/go2rtc")
+        #expect(linked.go2rtcSymlinkPath == "/t/sentinel-eye-bin/go2rtc")
+    }
+
+    @Test func aPathWithoutSpacesIsUsedAsItIs() {
+        let direct = spec(go2rtc: "/r/bin/go2rtc")
+        #expect(direct.environment["SENTINEL_GO2RTC"] == "/r/bin/go2rtc")
+        #expect(direct.go2rtcSymlinkPath == nil)
+    }
+}
+
 @Suite("Launch log tail")
 struct LaunchLogTailTests {
     @Test func keepsTheLastLinesOnly() {

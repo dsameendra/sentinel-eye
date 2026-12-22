@@ -109,6 +109,8 @@ public struct LibprocProcessTable: ProcessTableProviding, Sendable {
         var pids: [Int32] = []
         var seen = Set<Int32>()
         for line in outText.split(whereSeparator: \.isNewline) {
+            // `-Fp` always adds one `f<descriptor>` line per socket.
+            if line.hasPrefix("f") { continue }
             guard line.hasPrefix("p"),
                   let pid = Int32(line.dropFirst()),
                   pid > 0
