@@ -140,7 +140,6 @@ public struct FMP4Demuxer: Sendable {
         for box in boxes {
             switch box.type {
             case "moov":
-                pendingMoof = nil
                 let cfg = try Self.parseMoov(box.payload)
                 // A changed format rebuilds the decoder, which must start on a keyframe again.
                 if cfg != currentConfig { hasSeenKeyframe = false }
@@ -175,7 +174,6 @@ public struct FMP4Demuxer: Sendable {
 
     public mutating func reset() {
         boxBuffer.reset()
-        pendingMoof = nil
         currentConfig = nil
         hasSeenKeyframe = false
     }
