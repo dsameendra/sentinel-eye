@@ -19,10 +19,7 @@ public final class LoopbackWebSocket: Sendable {
         cookie: String? = nil
     ) async throws -> LoopbackHTTPResponse {
         try LoopbackHTTP.validateNoControlChars(connection.host, field: "host")
-        try LoopbackHTTP.validateNoControlChars(path, field: "path")
-        guard !path.isEmpty else {
-            throw VerifiedConnectionError.invalidRequest("empty path")
-        }
+        try LoopbackHTTP.validateRequestTarget(path)
         if let cookie {
             try LoopbackHTTP.validateNoControlChars(cookie, field: "cookie")
         }
@@ -44,6 +41,7 @@ public final class LoopbackWebSocket: Sendable {
             try LoopbackHTTP.validateNoControlChars(rawKey, field: "header key")
             try LoopbackHTTP.validateNoControlChars(value, field: "header value")
             let trimmedKey = rawKey.trimmingCharacters(in: .whitespaces)
+            try LoopbackHTTP.validateHeaderName(trimmedKey)
             if suppressed.contains(trimmedKey.lowercased()) {
                 continue
             }
