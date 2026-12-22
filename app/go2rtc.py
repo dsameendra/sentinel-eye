@@ -52,10 +52,16 @@ def _get_fallback_socket_path() -> str:
     return _fallback_socket_path
 
 
+def _system_tool(path: str) -> str:
+    """`path` where it exists: the macOS app starts us with only its own bin/ on PATH (docs/mac/SPEC.md section 1.6).
+    Elsewhere the bare name, looked up on PATH."""
+    return path if os.path.exists(path) else os.path.basename(path)
+
+
 def local_ipv4_interfaces() -> set[str]:
     """Return IPv4 addresses configured on local interfaces without external deps."""
     addrs: set[str] = set()
-    cmds = (["ifconfig"], ["ip", "-4", "addr", "show"])
+    cmds = ([_system_tool("/sbin/ifconfig")], ["ip", "-4", "addr", "show"])
     for cmd in cmds:
         try:
             out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=3)
@@ -151,16 +157,11 @@ def _make_socket_dir(existing: str | Path | None = None) -> tuple[Path, str]:
     return d, sock_path
 
 
-def _lsof() -> str:
-    """Absolute on macOS: the app starts us with only its own bin/ on PATH (docs/mac/SPEC.md section 1.6)."""
-    return "/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else "lsof"
-
-
 def _listener_pids(port: int) -> set[int]:
     """Return PIDs reported by lsof as LISTENing on TCP 127.0.0.1:<port>."""
     try:
         out = subprocess.check_output(
-            [_lsof(), "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-F", "p"],
+            [_system_tool("/usr/sbin/lsof"), "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-F", "p"],
             stderr=subprocess.DEVNULL,
             timeout=3,
         )
