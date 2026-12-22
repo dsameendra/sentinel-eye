@@ -1,158 +1,158 @@
 {
 "ACC/docs/all/127.0.0.1/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/invalid/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/invalid/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/invalid/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/none/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/none/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/none/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/127.0.0.1/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/invalid/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/invalid/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/invalid/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/none/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/none/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/none/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/all/192.168.1.50/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/invalid/absent": {
@@ -171,15 +171,15 @@
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/none/absent": {
@@ -198,183 +198,183 @@
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/127.0.0.1/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/invalid/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/invalid/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/invalid/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/none/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/none/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/none/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/lan/192.168.1.50/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/invalid/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/invalid/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/invalid/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/none/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/none/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/none/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/127.0.0.1/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/invalid/absent": {
@@ -393,15 +393,15 @@
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/none/absent": {
@@ -420,39 +420,39 @@
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/loop/192.168.1.50/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/invalid/absent": {
@@ -471,15 +471,15 @@
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/none/absent": {
@@ -498,39 +498,39 @@
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/127.0.0.1/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/admin/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/admin/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/admin/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/invalid/absent": {
@@ -549,15 +549,15 @@
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/limited/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/limited/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/limited/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/none/absent": {
@@ -576,27 +576,27 @@
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/operator/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/operator/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/operator/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/viewer/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/viewer/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/docs/none/192.168.1.50/viewer/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "ACC/events/all/127.0.0.1/admin/absent": {
@@ -22217,259 +22217,259 @@ false
 "set_cookie": true
 },
 "NA/docs/all/127.0.0.1/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/comma_joined": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/dup_cc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/dup_cw": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/dup_wc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/empty": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/leading_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/longer": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/lowercase_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/non_ascii": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/prefix": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/trailing_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/wrong_first": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/127.0.0.1/wrong_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/comma_joined": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/dup_cc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/dup_cw": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/dup_wc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/empty": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/leading_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/longer": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/lowercase_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/non_ascii": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/prefix": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/trailing_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/wrong_first": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/all/192.168.1.50/wrong_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/comma_joined": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/dup_cc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/dup_cw": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/dup_wc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/empty": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/leading_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/longer": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/lowercase_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/non_ascii": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/prefix": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/trailing_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/wrong_first": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/127.0.0.1/wrong_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/absent": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/comma_joined": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/correct": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/dup_cc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/dup_cw": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/dup_wc": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/empty": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/leading_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/longer": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/lowercase_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/non_ascii": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/prefix": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/trailing_space": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/wrong_first": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/wrong_last": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/docs/none/192.168.1.50/wrong_name": {
-"s": 200,
+"s": 404,
 "set_cookie": false
 },
 "NA/enabled_before_create": {

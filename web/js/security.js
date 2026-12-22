@@ -16,7 +16,8 @@ const ACTION_LABEL = {
   'device.delete': 'Removed a device', 'config.update': 'Changed security settings', 'auth.enable': 'Turned sign-in on', 'auth.disable': 'Turned sign-in off',
   'user.rename': 'Renamed account', 'user.avatar': 'Changed picture', 'password.recheck_fail': 'Wrong password (re-check)',
   'settings.update': 'Changed settings', 'recorder.retry': 'Retried the recorder login', 'export.create': 'Exported a clip',
-  'export.download': 'Downloaded an export', 'bookmark.create': 'Added a bookmark', 'bookmark.delete': 'Deleted a bookmark',
+  'export.download': 'Downloaded an export', 'export.cancel': 'Cancelled an export', 'events.export_csv': 'Exported events as CSV',
+  'bookmark.create': 'Added a bookmark', 'bookmark.update': 'Edited a bookmark', 'bookmark.delete': 'Deleted a bookmark',
   'model.download': 'Downloaded an AI model',
 };
 

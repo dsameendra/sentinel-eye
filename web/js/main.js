@@ -98,7 +98,7 @@ const ctx = {
   me: () => state.me,
   prevHash: () => state.prev,
   can,
-  async refreshMe() { state.me = await authApi.me(); return state.me; },
+  async refreshMe() { state.me = await whoAmI(); return state.me; },
   applyTheme,
   tvMode: getTvMode,
   tvTheme: getTvTheme,
@@ -126,11 +126,27 @@ const ctx = {
   },
 };
 
+/** Who the server says is asking. Anything short of a proper answer (an error, or a page that isn't ours, such as a
+ * captive portal's) is a failure: a role is never assumed. */
+async function whoAmI() {
+  const me = await authApi.me();
+  if (typeof me?.auth_enabled !== 'boolean') throw new Error("The server didn't give a usable answer");
+  return me;
+}
+
+const VIEW_HTML = '<div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;position:relative"></div>';
+
+function cantReach(e) {
+  const view = document.getElementById('view');
+  view.innerHTML = `<div class="center-card"><div class="cc-icon danger">${icon('alert')}</div><h2>Can't reach the server</h2><p>${esc(e.message)}</p><button class="btn primary" data-a="retry">Retry</button></div>`;
+  view.querySelector('[data-a=retry]').addEventListener('click', () => location.reload());
+}
+
 function shell() {
   // No global header (redesign v2): every screen renders its own bar via bar.js, matching the design
   // boards (Live is home with the global cluster; everything else leads with a back chevron). The phone tab
   // bar is the one piece of chrome that outlives view swaps, so it lives here.
-  app.innerHTML = `<div id="view" style="flex:1;min-height:0;display:flex;flex-direction:column;position:relative"></div>${tabBarHTML(ctx)}`;
+  app.innerHTML = `${VIEW_HTML}${tabBarHTML(ctx)}`;
 }
 
 async function route() {
@@ -191,7 +207,7 @@ async function route() {
 async function boot() {
   installTvNav();   // arrows move focus spatially in TV mode (a remote has no pointer)
   // Who's asking decides what the shell shows, so this comes first. Sign-in off = an admin, as always.
-  try { state.me = await authApi.me(); } catch { state.me = { auth_enabled: false, via: 'none', role: 'admin', user: null }; }
+  try { state.me = await whoAmI(); } catch (e) { app.innerHTML = VIEW_HTML; cantReach(e); return; }   // fail closed
   if (state.me.auth_enabled && state.me.via === 'anon') { signInAgain(); return; }   // e.g. a cached shell from the service worker
   authHooks.needs2fa = () => { if (!document.querySelector('#modal-root .dialog')) openAccount(ctx, { force2fa: true }); };
   document.documentElement.classList.toggle('role-viewer', !can('operator'));   // hides review-only buttons (app.css)
@@ -207,9 +223,7 @@ async function boot() {
   try {
     state.settings = await api.settings();
   } catch (e) {
-    const view = document.getElementById('view');
-    view.innerHTML = `<div class="center-card"><div class="cc-icon danger">${icon('alert')}</div><h2>Can't reach the server</h2><p>${esc(e.message)}</p><button class="btn primary" data-a="retry">Retry</button></div>`;
-    view.querySelector('[data-a=retry]').addEventListener('click', () => location.reload());
+    cantReach(e);
     return;
   }
   applyTheme(state.settings.display.theme);

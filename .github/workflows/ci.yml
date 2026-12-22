@@ -118,6 +118,31 @@ jobs:
       - name: Node vectors
         run: node tools/export_vectors.mjs --check
 
+  # Node suites of the web fixes U-80..U-83. A separate job for the same reason as contract-fixtures: the `tests`
+  # job must stay equal to main's (tools/test_ci_workflow.py).
+  web-suites:
+    name: Web node suites (playback buffer, keys, sign-in, fixes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Node test suites
+        run: |
+          failed=0
+          for t in tools/test_wcplayer_feed.mjs tools/test_wcplayer_bounds.mjs tools/test_playback_keys.mjs tools/test_main_failclosed.mjs tools/test_web_bfixes.mjs; do
+            echo "::group::$t"
+            if node "$t"; then echo "PASSED $t"; else echo "::error::$t failed"; failed=1; fi
+            echo "::endgroup::"
+          done
+          exit $failed
+
   # Native macOS app (docs/mac). `macos-26` is the newest arm64 `macos-*` label in the actions/runner-images README
   # (Xcode 26.6 default; the separate `xcode-27` label has Xcode 27.x but is not a `macos-*` label). Steps for files a later unit adds are guarded by hashFiles
   # so the job is green on a branch that has none yet. Hardware-dependent checks are skipped here.
