@@ -11,7 +11,6 @@ public final class PlaybackController {
     private static let batchSize = 32
     /// Behind the decode position by more than this, decoding jumps to a later keyframe.
     private static let jumpLag = 16
-    private static let maxDecodeFailures = 30
     private static let keepBehindSeconds = 60.0
     private static let maxFrames = 20_000
     private static let reopenIntervalMs = 5_000.0
@@ -316,7 +315,9 @@ public final class PlaybackController {
             ended: session.ended,
             cur: current,
             next: at + 1 < times.count ? times[at + 1] : nil,
-            shownOk: current.map { session.worker.has($0) || session.undecodable == $0 } ?? false)
+            shownOk: current.map {
+                session.worker.has($0) || session.worker.isBlank($0) || session.undecodable == $0
+            } ?? false)
         return PaneSyncInfo(state: MasterClock.paneState(input, time),
                             ahead: MasterClock.aheadWall(input, time, clock.speed),
                             next: input.next)
@@ -346,7 +347,7 @@ public final class PlaybackController {
     private func decode(_ index: Int, _ session: PaneSession, _ time: Double) {
         let worker = session.worker
         guard !worker.isBusy else { return }
-        if worker.failures > Self.maxDecodeFailures {
+        if worker.hasGivenUp {
             panes[index].error = "This camera's recording can't be decoded"
             session.close()
             return
@@ -359,7 +360,7 @@ public final class PlaybackController {
         if at >= 0 {
             let wanted = history.times[at]
             let wantedIndex = history.indexes[at]
-            if !worker.has(wanted) {
+            if !worker.has(wanted), !worker.isBlank(wanted) {
                 if session.cursor > wantedIndex {
                     if session.restartedFor != wanted, let key = history.keyframe(atOrBefore: wantedIndex) {
                         session.cursor = key
@@ -438,11 +439,13 @@ public final class PlaybackController {
         }
     }
 
-    /// Caps what one session holds, even with no ticks: past the cap everything behind the decode position goes;
-    /// past twice the cap (a server that ignores "hold") the feed is closed, to be reopened when T gets there.
+    /// Caps what one session holds, even with no ticks: past the cap everything before the GOP of the frame at T
+    /// goes (never past the decode position, never the frame on screen); past twice the cap (a server that
+    /// ignores "hold") the feed is closed, to be reopened when T gets there.
     private func bound(_ session: PaneSession) {
         guard session.history.bytes > FeedConstants.maxBytes || session.history.count > Self.maxFrames else { return }
-        if let key = session.history.keyframe(atOrBefore: session.cursor - 1) {
+        let at = MasterClock.shownIndex(session.history.times, clock.time())
+        if at >= 0, let key = session.history.keyframe(atOrBefore: min(session.cursor - 1, session.history.indexes[at])) {
             session.history.drop(before: key)
         }
         if session.history.bytes > 2 * FeedConstants.maxBytes || session.history.count > 2 * Self.maxFrames {

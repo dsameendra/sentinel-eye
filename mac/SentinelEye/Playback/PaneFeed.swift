@@ -81,7 +81,10 @@ final class PaneDecodeWorker: @unchecked Sendable {
     private let lock = NSLock()
     private var _busy = false
     private var _cancelled = false
-    private var _failures = 0
+    /// Frames handed to the decoder that gave no picture: lost, waiting for a keyframe, or silently dropped.
+    private var _blank: Set<Double> = []
+    private var _failedKeyframes = 0
+    private var _madePicture = false
     private var needsKeyframe = true   // touched on `queue` only
 
     init(pane: Int) {
@@ -89,8 +92,14 @@ final class PaneDecodeWorker: @unchecked Sendable {
     }
 
     var isBusy: Bool { lock.withLock { _busy } }
-    /// Decodes that failed in a row.
-    var failures: Int { lock.withLock { _failures } }
+    /// Decoding the same frame again would give nothing either.
+    func isBlank(_ time: Double) -> Bool { lock.withLock { _blank.contains(time) } }
+
+    /// Nothing is going to come of this stream: several keyframes in a row failed, or the first one did and there
+    /// is no picture to fall back on.
+    var hasGivenUp: Bool {
+        lock.withLock { _failedKeyframes >= 5 || (!_madePicture && _failedKeyframes > 0 && _blank.count > 5) }
+    }
 
     func has(_ time: Double) -> Bool { store.decodedTimes.contains { abs($0 - time) < 1e-4 } }
 
@@ -105,17 +114,32 @@ final class PaneDecodeWorker: @unchecked Sendable {
                 decoder.reset()
                 store.reset(forSeek: frames.first?.time ?? 0)
                 needsKeyframe = true
+                lock.withLock { _blank.removeAll() }
             }
             for frame in frames {
                 if lock.withLock({ _cancelled }) { return }
-                if needsKeyframe && !frame.isKeyframe { continue }
+                if needsKeyframe && !frame.isKeyframe {
+                    lock.withLock { _ = _blank.insert(frame.time) }
+                    continue
+                }
                 needsKeyframe = false
+                let evicted = store.stats.evictedDecodedFrames
+                var made = false
                 do {
                     try decoder.decode(frame, into: store)
-                    lock.withLock { _failures = 0 }
+                    made = has(frame.time) || store.stats.evictedDecodedFrames > evicted
                 } catch {
                     needsKeyframe = true   // nothing after a lost frame decodes until the next keyframe
-                    lock.withLock { _failures += 1 }
+                }
+                lock.withLock {
+                    if made {
+                        _blank.remove(frame.time)
+                        _madePicture = true
+                        _failedKeyframes = 0
+                    } else {
+                        _blank.insert(frame.time)
+                        if frame.isKeyframe { _failedKeyframes += 1 }
+                    }
                 }
             }
         }
