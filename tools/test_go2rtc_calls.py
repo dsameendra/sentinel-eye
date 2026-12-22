@@ -866,10 +866,15 @@ def _child_secret_unset():
             and "authorization" not in fake.ws_connections[0]["headers"],
             repr(fake.ws_connections),
         )
-        expected = [("bytes", m) if isinstance(m, bytes) else ("text", m) for m in raw_msgs]
+        # U-102 / AC-040: the filter also applies with the secret unset. The peer is 127.0.0.1, so the candidate
+        # (another address) is dropped, as are mjpeg/hls/mp4 and binary; the offer loses its a=candidate line.
+        expected = [
+            ("text", json.dumps({"type": "mse", "value": "avc1"})),
+            ("text", json.dumps({"type": "webrtc/offer", "value": "v=0\r\n"})),
+        ]
         check(
-            "unset: ws_proxy forwards ALL message types unchanged",
-            fake.ws_messages == expected and res["accepted"],
+            "unset: ws_proxy forwards only mse and the offer without a=candidate, socket stays open",
+            fake.ws_messages == expected and res["accepted"] and res["close_code"] != 1008,
             f"got={fake.ws_messages!r}",
         )
         loop.close()
