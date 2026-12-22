@@ -75,6 +75,7 @@ change logged here.
 | U-60 | `mac/u60-reset-signin` | `docs/mac/frozen/U-60.md` | frozen (`ResetRunnerTests.swift` + `ResetRunnerMutationTests.swift` 29/29; `tools/mac_it_reset_signin.py` 24/24) |
 | U-67 | `mac/u67-time-prefs` | `docs/mac/frozen/U-67.md` | frozen (`TimeFormatMutationTests.swift` added for M100 survivors M12, M27, M28, M42, M43, M44) |
 | U-71 | `mac/u71-pyav` | `docs/mac/frozen/U-71.md` | frozen (fails 26/38 until `mac/build/build-pyav.sh` and `PYAV_*` pins in `mac/build/pins.env` land) |
+| U-72 | `mac/u72-sign-dmg` | `docs/mac/frozen/U-72.md` | frozen (fails until `mac/build/sign.sh` and `mac/build/make-dmg.sh` land) |
 
 Hash files present in `macapp` when this section was written (2026-12-18 listing of `docs/mac/frozen/`): U-01, U-02, U-04, U-05, U-06, U-10, U-11, U-12, U-13, U-19, U-20, U-91, U-97, U-99; U-08 and U-98 have their own files per the rows above. Rows other than U-05 are the `origin/macapp` rows unchanged; where they say "open" or "no hash file yet" the later orchestrator report is that U-02 (#23), U-05 (#32) and U-99 (#33) are merged (STATUS).
 
