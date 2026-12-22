@@ -227,6 +227,24 @@ struct LaunchFlowSessionTests {
         #expect(flow.screen == .starting(.connecting))
     }
 
+    @Test func anEngineRestartReplacesTheUnreachableCard() {
+        var flow = connected(port: 11)
+        _ = flow.handle(.session(.serverUnreachable(message: "boom"), generation: flow.generation))
+        _ = flow.handle(.engine(.restarting(attempt: 1, delay: 1, reason: "x"), logTail: ""))
+        #expect(flow.screen == .starting(.engine))
+        #expect(flow.handle(.retry).isEmpty)
+    }
+
+    @Test func aRouteSavedAtSignOutCanBeRestored() {
+        let routes: [AppRoute] = [
+            .live(cameraID: nil), .live(cameraID: "2"), .playback(cameraID: "1", epochSeconds: 1_700_000_000),
+            .events, .settings(tab: .security), .account,
+        ]
+        for route in routes {
+            #expect(DeepLinkParser.parse(string: route.hashPath) == route)
+        }
+    }
+
     @Test func staleSessionAnswerIsIgnored() {
         var flow = connected()
         let stale = flow.generation

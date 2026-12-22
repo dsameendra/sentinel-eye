@@ -10,14 +10,22 @@ import SentinelCore
 /// probes per AC-030(b) (no high-level HTTP client APIs).
 @MainActor
 final class Supervisor: ObservableObject {
-    @Published private(set) var state: SupervisorState = .idle
+    @Published private(set) var state: SupervisorState = .idle {
+        didSet { onStateChange?(state) }
+    }
 
     var onReconnect: (() -> Void)?
+    /// Called on every assignment, including the `.healthy` republished by each probe.
+    var onStateChange: ((SupervisorState) -> Void)?
+    /// The guardian's pid (also its process group), for the orphan-sweep record.
+    var onSpawn: ((pid_t) -> Void)?
+    /// No port could be allocated for a start or retry, so nothing was spawned.
+    var onPortFailure: ((PortPickerError) -> Void)?
 
     private var machine: SupervisorStateMachine
     private let launcher: GuardianLauncher
     private let configProvider: (_ allocation: PortAllocation) -> GuardianLaunchConfig
-    private let lanEnabledProvider: () -> Bool
+    private let portAllocator: () throws(PortPickerError) -> PortAllocation
     private let logFilePath: String?
     private let backendLogPath: String?
 
@@ -29,12 +37,14 @@ final class Supervisor: ObservableObject {
     init(
         logFilePath: String? = nil,
         backendLogPath: String? = nil,
-        lanEnabledProvider: @escaping () -> Bool = { false },
+        portAllocator: @escaping () throws(PortPickerError) -> PortAllocation = { () throws(PortPickerError) in
+            try PortPicker.pick(lanEnabled: false)
+        },
         configProvider: @escaping (_ allocation: PortAllocation) -> GuardianLaunchConfig
     ) {
         self.logFilePath = logFilePath
         self.backendLogPath = backendLogPath
-        self.lanEnabledProvider = lanEnabledProvider
+        self.portAllocator = portAllocator
         self.configProvider = configProvider
         self.machine = SupervisorStateMachine(now: ProcessInfo.processInfo.systemUptime)
 
@@ -61,33 +71,34 @@ final class Supervisor: ObservableObject {
     func start() {
         guard case .idle = machine.state else { return }
         do {
-            let allocation = try PortPicker.pick(lanEnabled: lanEnabledProvider())
+            let allocation = try portAllocator()
             let effects = machine.start(portAllocation: allocation, now: now())
             state = machine.state
             apply(effects)
         } catch {
             log("Failed to pick ports: \(error)")
+            onPortFailure?(error)
         }
     }
 
     func retry() {
         scheduledTask?.cancel()
         do {
-            let allocation = try PortPicker.pick(lanEnabled: lanEnabledProvider())
+            let allocation = try portAllocator()
             let effects = machine.retry(portAllocation: allocation, now: now())
             state = machine.state
             apply(effects)
         } catch {
             log("Failed to pick ports on retry: \(error)")
+            onPortFailure?(error)
         }
     }
 
     func reportSecurityFailure(_ reason: SecurityFailureReason) {
-        let lanEnabled = lanEnabledProvider()
         let fallback = PortAllocation(serverPort: PortPicker.lanServerPort, webrtcPort: PortPicker.lanWebRTCPort)
         let effects = machine.handleSecurityFailure(
             reason,
-            portAllocation: (try? PortPicker.pick(lanEnabled: lanEnabled)) ?? fallback,
+            portAllocation: (try? portAllocator()) ?? fallback,
             now: now()
         )
         state = machine.state
@@ -215,6 +226,7 @@ final class Supervisor: ObservableObject {
                 }
             }
             machine.recordSpawned(pid: spawned.pid, pgid: spawned.pgid)
+            onSpawn?(spawned.pid)
             state = machine.state
         } catch {
             log("spawn failed: \(error)")
@@ -252,7 +264,7 @@ final class Supervisor: ObservableObject {
             }
             guard let self, !Task.isCancelled else { return }
             do {
-                let allocation = try PortPicker.pick(lanEnabled: self.lanEnabledProvider())
+                let allocation = try self.portAllocator()
                 let effects = self.machine.handleRestartTimerFired(portAllocation: allocation, now: self.now())
                 self.state = self.machine.state
                 self.apply(effects)

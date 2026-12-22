@@ -327,6 +327,7 @@ public struct LaunchFlow: Equatable, Sendable {
 
         case .starting, .restarting:
             if engine != .starting { engineWentDown(.starting) }
+            if case .failed(_, reconnect: true) = block { block = nil }
             return []
 
         case let .failed(message, stateTail, _):

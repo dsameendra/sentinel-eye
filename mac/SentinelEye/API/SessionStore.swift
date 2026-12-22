@@ -10,9 +10,20 @@ import SentinelCore
 @Observable
 public final class SessionStore {
     public let core: SessionStoreCore
-    public let apiClient: APIClient
+    /// Nil until the video engine is up. Every respawn listens on a new port, so the client is replaced while the
+    /// session (which may live in memory only when the Keychain refused the write) stays.
+    public private(set) var apiClient: APIClient?
 
-    public private(set) var launchOutcome: LaunchOutcome?
+    /// Reports every launch-tree answer, from launch, sign-in, sign-out and revocation alike.
+    @ObservationIgnored var onLaunchOutcome: ((LaunchOutcome) -> Void)?
+    /// The backend failed its hello on a later connection (SEC-a2): the supervisor has to re-evaluate the port.
+    @ObservationIgnored var onUnverifiedBackend: (() -> Void)?
+
+    public private(set) var launchOutcome: LaunchOutcome? {
+        didSet {
+            if let launchOutcome { onLaunchOutcome?(launchOutcome) }
+        }
+    }
     public private(set) var currentUser: MeDTO?
     public private(set) var signInState: SignInState = SignInState()
     public private(set) var isSubmitting: Bool = false
@@ -22,9 +33,11 @@ public final class SessionStore {
     private let closeAllSockets: @Sendable () async -> Void
     private let clock: @Sendable () -> Double
     private var countdownTask: Task<Void, Never>?
+    private var twoFactorChallenge: TwoFactorChallenge?
+    private var hasLoadedStoredSession = false
 
     public init(
-        apiClient: APIClient,
+        apiClient: APIClient? = nil,
         keychain: any KeychainStoring = Keychain(),
         policy: KeychainPolicy = .failClosedDefault,
         closeAllSockets: @escaping @Sendable () async -> Void = {},
@@ -41,20 +54,38 @@ public final class SessionStore {
         return "\(SessionConstants.sessionCookieName)=\(token.rawValue)"
     }
 
+    /// Points the session at a newly verified backend and asks it who we are.
+    public func connect(to client: APIClient) async {
+        apiClient = client
+        if hasLoadedStoredSession {
+            await refresh()
+        } else {
+            await bootstrap()
+        }
+    }
+
     @discardableResult
     public func bootstrap() async -> LaunchOutcome {
         let loadResult = await core.loadStoredSession()
+        hasLoadedStoredSession = true
         storageWarning = loadResult.warning
-        let hadStoredSession = loadResult.token != nil
-        let cookie = loadResult.token.map { "\(SessionConstants.sessionCookieName)=\($0.rawValue)" }
+        return await refresh()
+    }
+
+    /// Runs the launch decision tree with the session held in memory. Unlike `bootstrap` it never re-reads the
+    /// Keychain, which would drop a session whose Keychain write failed.
+    @discardableResult
+    public func refresh() async -> LaunchOutcome {
+        let cookie = await currentCookieHeader()
+        let hadStoredSession = cookie != nil
+        guard let client = apiClient else {
+            return .serverUnreachable(message: "The video engine isn't running.")
+        }
 
         let outcome: LaunchOutcome
         do {
-            let response = try await apiClient.send(.authMe, cookie: cookie)
-            _ = await core.applySetCookie(from: response.headers)
-            if let lastWarning = await core.lastWarning {
-                storageWarning = lastWarning
-            }
+            let response = try await client.send(.authMe, cookie: cookie)
+            await applyResponseHeaders(response.headers, sentCookie: cookie)
             let me = try JSONDecoder().decode(MeDTO.self, from: response.body)
             outcome = SessionDecision.launch(me: me, hadStoredSession: hadStoredSession)
         } catch let error as APIError {
@@ -65,14 +96,31 @@ public final class SessionStore {
                 hadStoredSession: hadStoredSession
             )
         } catch {
+            guard client === apiClient else { return .serverUnreachable(message: "") }
+            if reportIfUnverified(error, from: client) { return .serverUnreachable(message: "") }
             outcome = SessionDecision.launch(
                 error: .network("Couldn't reach the Sentinel Eye backend."),
                 hadStoredSession: hadStoredSession
             )
         }
 
+        // The backend was replaced while we waited: its successor gets asked separately.
+        guard client === apiClient else { return outcome }
         await applyLaunchOutcome(outcome)
         return outcome
+    }
+
+    /// Applies a `me` answer fetched elsewhere, such as at the end of two-factor setup.
+    public func adopt(_ me: MeDTO) async {
+        await applyLaunchOutcome(SessionDecision.launch(me: me, hadStoredSession: await core.isSignedIn))
+    }
+
+    /// True when the hello failed; the owner has been told and the caller should not show its own error.
+    @discardableResult
+    func reportIfUnverified(_ error: any Error, from client: APIClient) -> Bool {
+        guard case .unverified? = error as? VerifiedConnectionError else { return false }
+        if client === apiClient { onUnverifiedBackend?() }
+        return true
     }
 
     public func submitCredentials(username: String, password: String) async {
@@ -94,7 +142,7 @@ public final class SessionStore {
 
         do {
             let body = try JSONEncoder().encode(LoginRequestBody(username: username, password: password))
-            let response = try await apiClient.send(
+            let response = try await requireClient().send(
                 .authLogin,
                 headers: ["Content-Type": "application/json"],
                 body: body
@@ -102,7 +150,8 @@ public final class SessionStore {
             _ = await core.applySetCookie(from: response.headers)
             storageWarning = await core.lastWarning
 
-            if Self.requiresTwoFactorChallenge(response.body) {
+            twoFactorChallenge = TwoFactorChallenge.parse(response.body)
+            if twoFactorChallenge != nil {
                 cancelCountdown()
                 signInState = SignInState(
                     step: .twoFactor(useRecoveryCode: false),
@@ -116,6 +165,7 @@ public final class SessionStore {
         } catch let error as APIError {
             applyTransition(SessionDecision.applyLoginError(error, now: clock()))
         } catch {
+            if let apiClient { reportIfUnverified(error, from: apiClient) }
             applyTransition(SignInState(
                 step: .credentials,
                 errorMessage: "Couldn't reach the Sentinel Eye backend."
@@ -141,23 +191,30 @@ public final class SessionStore {
         isSubmitting = true
         defer { isSubmitting = false }
 
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        let payload: [String: String] = useRecoveryCode ? ["recovery": trimmed] : ["code": trimmed]
+        guard let twoFactorChallenge else {
+            applyTransition(SignInState(
+                step: .credentials,
+                errorMessage: "That sign-in took too long; start again",
+                focusField: .username
+            ))
+            return
+        }
 
         do {
-            let body = try JSONEncoder().encode(payload)
-            let response = try await apiClient.send(
+            let body = try JSONEncoder().encode(TwoFactorLoginBody(challenge: twoFactorChallenge, code: code))
+            let response = try await requireClient().send(
                 .authLoginTotp,
                 headers: ["Content-Type": "application/json"],
-                body: body,
-                cookie: await currentCookieHeader()
+                body: body
             )
+            self.twoFactorChallenge = nil
             _ = await core.applySetCookie(from: response.headers)
             storageWarning = await core.lastWarning
             await completeSignIn()
         } catch let error as APIError {
             applyTransition(SessionDecision.applyTwoFactorError(error, useRecoveryCode: useRecoveryCode, now: clock()))
         } catch {
+            if let apiClient { reportIfUnverified(error, from: apiClient) }
             applyTransition(SignInState(
                 step: .twoFactor(useRecoveryCode: useRecoveryCode),
                 errorMessage: "Couldn't reach the Sentinel Eye backend.",
@@ -183,6 +240,7 @@ public final class SessionStore {
         if activeRateLimit == nil {
             cancelCountdown()
         }
+        twoFactorChallenge = nil
         signInState = SignInState(
             step: .credentials,
             errorMessage: activeRateLimit?.message(at: now),
@@ -197,7 +255,7 @@ public final class SessionStore {
         let client = apiClient
         await core.signOut(
             logout: {
-                _ = try await client.send(.authLogout, cookie: cookie)
+                _ = try await client?.send(.authLogout, cookie: cookie)
             },
             closeAllSockets: closeAllSockets
         )
@@ -208,21 +266,37 @@ public final class SessionStore {
         launchOutcome = .signIn(clearStoredSession: false, message: nil)
     }
 
+    /// Handles an answer that ends or limits the session. `sentCookie` is what the request carried: an answer to a
+    /// session that has been replaced since says nothing about the current one.
     @discardableResult
-    public func handleHTTPFailure(_ error: APIError, currentRoute: String? = nil) async -> Bool {
-        guard SessionDecision.shouldInvalidateSession(httpError: error) else { return false }
-        return await handleInvalidation(currentRoute: currentRoute)
+    public func handleHTTPFailure(_ error: APIError, sentCookie: String?, currentRoute: String? = nil) async -> Bool {
+        if ForcedTwoFactorCore.requiresForcedTwoFactor(error: error) {
+            guard await currentCookieHeader() == sentCookie else { return false }
+            await applyLaunchOutcome(.forceTwoFactor(currentUser))
+            return true
+        }
+        guard SessionDecision.shouldInvalidateSession(httpError: error),
+              await currentCookieHeader() == sentCookie else { return false }
+        if await handleInvalidation(currentRoute: currentRoute) { return true }
+        // No cookie to lose (trusted network, or sign-in was just turned on): ask again who we are.
+        await refresh()
+        return true
     }
 
     @discardableResult
     public func handleWebSocketClose(code: Int, currentRoute: String? = nil) async -> Bool {
         guard SessionDecision.shouldInvalidateSession(webSocketCloseCode: code) else { return false }
-        return await handleInvalidation(currentRoute: currentRoute)
+        if await handleInvalidation(currentRoute: currentRoute) { return true }
+        await refresh()
+        return true
     }
 
-    public func applyResponseHeaders(_ headers: [String: String]) async {
-        _ = await core.applySetCookie(from: headers)
-        storageWarning = await core.lastWarning
+    /// Stores a refreshed cookie, unless the request belonged to a session that has been replaced or signed out since.
+    public func applyResponseHeaders(_ headers: [String: String], sentCookie: String?) async {
+        guard await currentCookieHeader() == sentCookie else { return }
+        if await core.applySetCookie(from: headers) {
+            storageWarning = await core.lastWarning
+        }
     }
 
     public func consumePendingRoute() async -> String? {
@@ -252,7 +326,7 @@ public final class SessionStore {
         cancelCountdown()
         let cookie = await currentCookieHeader()
         do {
-            let me = try await apiClient.me(cookie: cookie)
+            let me = try await requireClient().me(cookie: cookie)
             let outcome = SessionDecision.launch(me: me, hadStoredSession: cookie != nil)
             await applyLaunchOutcome(outcome)
         } catch let error as APIError {
@@ -266,6 +340,7 @@ public final class SessionStore {
                 applyTransition(SessionDecision.applyLoginError(error, now: clock()))
             }
         } catch {
+            if let apiClient { reportIfUnverified(error, from: apiClient) }
             applyTransition(SignInState(
                 step: .credentials,
                 errorMessage: "Signed in, but couldn't load your account."
@@ -273,8 +348,13 @@ public final class SessionStore {
         }
     }
 
+    private func requireClient() throws -> APIClient {
+        guard let apiClient else { throw VerifiedConnectionError.connectionClosed }
+        return apiClient
+    }
+
+    /// `launchOutcome` is set last, so its observer sees the rest of the state already updated.
     private func applyLaunchOutcome(_ outcome: LaunchOutcome) async {
-        launchOutcome = outcome
         switch outcome {
         case let .shellSignInOff(me):
             cancelCountdown()
@@ -300,10 +380,15 @@ public final class SessionStore {
             cancelCountdown()
             currentUser = nil
         }
+        launchOutcome = outcome
     }
 
     private func applyTransition(_ nextState: SignInState) {
         signInState = nextState
+        if nextState.step == .signInOff {
+            // Sign-in was turned off since we asked (409): the launch tree decides what that opens (AC-203).
+            Task { await refresh() }
+        }
         if nextState.rateLimit != nil {
             startCountdown()
         } else {
@@ -330,13 +415,5 @@ public final class SessionStore {
     private func cancelCountdown() {
         countdownTask?.cancel()
         countdownTask = nil
-    }
-
-    private static func requiresTwoFactorChallenge(_ data: Data) -> Bool {
-        guard !data.isEmpty,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return false
-        }
-        return (json["totp_required"] as? Bool) == true
     }
 }
