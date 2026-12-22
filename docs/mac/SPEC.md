@@ -457,6 +457,7 @@ Playback and Events items are disabled with a tooltip for viewers (K-020). Singl
 | Another backend/second instance | SEC-c | S1 sheet, nothing spawned | Check again / Quit / Start anyway | AC-107, AC-108 |
 | Port in use | LAN off: uvicorn or go2rtc exits at bind -> pick a new random port and respawn (up to 5). LAN on: pre-flight bind of 18007/18555 fails | LAN off: nothing shown unless 5 tries fail. LAN on: S1 "Port 18007 is in use by <process (pid)>" via `lsof -nP -iTCP:<port> -sTCP:LISTEN` | Retry / Quit | AC-109 |
 | Backend fails the handshake | hello timeout, non-200, wrong proof, or a spoofed `me` (SEC-a2) | S1 "This isn't the Sentinel Eye video engine on port <p>"; no credential was sent; the port is abandoned | supervisor picks a new random port and respawns; Quit | AC-020 |
+| Owner of the port can't be confirmed | no listener on the port, or `lsof` or the process is unreadable, on three looks | S1 "Can't confirm the video engine"; nothing was sent. Not counted as a security respawn, because it is no sign of a foreign listener | automatic when the supervisor restarts the engine; Try again stops it and starts on a new port | AC-028 |
 | Sign-in revoked elsewhere | HTTP 401 `auth_required` or WebSocket close 4401 | live sockets close, S2 shown, Keychain item deleted | sign in | AC-217 |
 | Limited session | 403 `2fa_required` | S3 | enrol | AC-206 |
 | Network change (Wi-Fi switch) | `NWPathMonitor` | tiles/sockets reconnect; LAN URL is recomputed | automatic | AC-121 |

@@ -89,7 +89,7 @@ struct RootView: View {
     }
 
     private func quit() {
-        NSApp.terminate(nil)
+        AppDelegate.quit()
     }
 }
 

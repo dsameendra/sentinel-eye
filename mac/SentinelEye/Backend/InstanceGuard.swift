@@ -137,7 +137,8 @@ final class InstanceGuard: ObservableObject {
         case .missing:
             return .success(OrphanSweepResult(killed: [], skipped: [], remainingRecords: []))
         case let .ok(records):
-            recorded = deduplicateByPID(records)
+            // Never our own parent: it can't be an orphan of ours, and neither TERM nor KILL may reach it.
+            recorded = deduplicateByPID(records).filter { $0.pid != getppid() }
         case let .error(reason):
             // Preserve the file instead of silently unlinking corrupt/unreadable state.
             Supervisor.appendLogLine("refusing to clear unreadable children state: \(reason)", to: logFilePath)
@@ -145,7 +146,6 @@ final class InstanceGuard: ObservableObject {
         }
 
         let selfPID = getpid()
-        let parentPID = getppid()
         let recordedByPID = Dictionary(recorded.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         let live = ProcessInspector.listLiveProcesses()
         do {
@@ -155,7 +155,7 @@ final class InstanceGuard: ObservableObject {
                 liveProcesses: live,
                 selfPID: selfPID,
                 kill: { pid, sig in
-                    guard pid != parentPID, pid != selfPID, let expected = recordedByPID[pid] else {
+                    guard pid != selfPID, let expected = recordedByPID[pid] else {
                         return
                     }
                     // Re-verify startTime immediately before signaling to narrow PID-reuse TOCTOU.

@@ -10,12 +10,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel(source: .resolve())
     private var sigtermSource: DispatchSourceSignal?
     private var mayDiscardChanges = false
+    /// `NSApp.delegate` is SwiftUI's own object, so the running instance is kept here.
+    private static weak var current: AppDelegate?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.current = self
         installSignalHandler()
         model.router.onConfirmQuitApp = { [weak self] in
             self?.mayDiscardChanges = true
-            NSApp.terminate(nil)
+            Self.quit()
         }
         model.start()
     }
@@ -54,7 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.model.log("SIGTERM -> terminate")
-                // AppKit exits at once, without asking us, when terminated again while a `.terminateLater` is pending.
                 guard !self.model.isShuttingDown else { return }
                 self.mayDiscardChanges = true
                 Self.terminateFromRunLoop()
@@ -64,11 +66,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sigtermSource = source
     }
 
+    /// The only way this app may end itself. AppKit exits at once, without asking the delegate, when it is told to
+    /// terminate again while a `.terminateLater` is pending, and that would leave the engine half stopped.
+    static func quit() {
+        guard current?.model.isShuttingDown != true else { return }
+        NSApp.terminate(nil)
+    }
+
     /// `terminate` waits in a nested run loop until the engine has stopped. Started from a main-queue block it would
     /// block that queue, which is also what delivers the "stopped" reply, and the app would never exit.
     static func terminateFromRunLoop() {
         RunLoop.main.perform(inModes: [.common]) {
-            MainActor.assumeIsolated { NSApp.terminate(nil) }
+            MainActor.assumeIsolated { quit() }
         }
     }
 }
