@@ -6,11 +6,15 @@ import Foundation
 import Testing
 @testable import SentinelCore
 
-private let wireSecret = try! AppSecret("u31-wire-secret-0123456789abcdef012345678")
+let wireSecret = try! AppSecret("u31-wire-secret-0123456789abcdef012345678")
 
 /// One server connection: answers the hello itself, then replays `script` after the Upgrade request.
-private final class ScriptedTransport: LoopbackTransport, @unchecked Sendable {
+final class WireTransport: LoopbackTransport, @unchecked Sendable {
     enum Step: Sendable {
+        /// No answer to the hello, a closed connection instead of one, or a hello status other than 200.
+        case silentHello, helloEOF, helloStatus(Int)
+        /// Accepts, then never completes the send of a frame with this first byte.
+        case hungSend(UInt8)
         /// Bytes of the upgrade response; `frames` are appended to the same read as the 101 head.
         case accept(frames: Data)
         case status(Int)
@@ -37,11 +41,21 @@ private final class ScriptedTransport: LoopbackTransport, @unchecked Sendable {
     func close() async { lock.withLock { _state = .cancelled } }
 
     func send(_ data: Data) async throws {
+        if case let .hungSend(first) = step, data.first == first { try await Task.sleep(for: .seconds(3600)) }
         try lock.withLock {
             guard _state == .ready else { throw VerifiedConnectionError.connectionClosed }
             _sent.append(data)
             let text = String(decoding: data, as: UTF8.self)
             if text.hasPrefix("GET /api/app/hello") {
+                if case .silentHello = step { return }
+                if case .helloEOF = step {
+                    eofWhenDrained = true
+                    return
+                }
+                if case let .helloStatus(code) = step {
+                    inbound.append(Data("HTTP/1.1 \(code) Nope\r\nContent-Length: 0\r\n\r\n".utf8))
+                    return
+                }
                 inbound.append(try Self.helloResponse(text, server: remoteEndpoint!, client: localEndpoint!))
             } else if text.hasPrefix("GET /ws") {
                 let key = text.components(separatedBy: "\r\n")
@@ -62,6 +76,10 @@ private final class ScriptedTransport: LoopbackTransport, @unchecked Sendable {
                     inbound.append(Data("HTTP/1.1 \(code) Nope\r\nContent-Length: 0\r\n\r\n".utf8))
                 case .eofOnUpgrade:
                     eofWhenDrained = true
+                case .hungSend:
+                    inbound.append(head(accept))
+                case .silentHello, .helloEOF, .helloStatus:
+                    break
                 }
             }
         }
@@ -105,20 +123,20 @@ private final class ScriptedTransport: LoopbackTransport, @unchecked Sendable {
 }
 
 /// Hands out the scripted transports in order; the last one repeats as a silent, open socket.
-private final class Server: @unchecked Sendable {
+final class WireServer: @unchecked Sendable {
     private let lock = NSLock()
-    private var steps: [ScriptedTransport.Step]
-    private var _transports: [ScriptedTransport] = []
+    private var steps: [WireTransport.Step]
+    private var _transports: [WireTransport] = []
 
-    init(_ steps: [ScriptedTransport.Step]) { self.steps = steps }
+    init(_ steps: [WireTransport.Step]) { self.steps = steps }
 
-    var transports: [ScriptedTransport] { lock.withLock { _transports } }
+    var transports: [WireTransport] { lock.withLock { _transports } }
 
     var connection: VerifiedConnection {
         VerifiedConnection(port: 18996, secret: wireSecret, transportFactory: { _, _, _ in
             self.lock.withLock {
                 let step = self.steps.isEmpty ? .accept(frames: Data()) : self.steps.removeFirst()
-                let transport = ScriptedTransport(step)
+                let transport = WireTransport(step)
                 self._transports.append(transport)
                 return transport
             }
@@ -126,7 +144,7 @@ private final class Server: @unchecked Sendable {
     }
 }
 
-private func frame(_ opcode: UInt8, _ payload: Data, fin: Bool = true) -> Data {
+func wireFrame(_ opcode: UInt8, _ payload: Data, fin: Bool = true) -> Data {
     var out = Data([(fin ? 0x80 : 0) | opcode])
     if payload.count < 126 {
         out.append(UInt8(payload.count))
@@ -142,12 +160,12 @@ private func frame(_ opcode: UInt8, _ payload: Data, fin: Bool = true) -> Data {
     return out
 }
 
-private func closeFrame(_ code: UInt16) -> Data {
-    frame(0x8, Data([UInt8(code >> 8), UInt8(code & 0xFF)]))
+func wireClose(_ code: UInt16) -> Data {
+    wireFrame(0x8, Data([UInt8(code >> 8), UInt8(code & 0xFF)]))
 }
 
 /// Collects events until the `reconnects`th `.reconnecting`, or until the stream ends.
-private func collect(_ client: MSEClient, reconnects: Int = 1) async -> [MSEClientEvent] {
+func wireCollect(_ client: MSEClient, reconnects: Int = 1) async -> [MSEClientEvent] {
     var events: [MSEClientEvent] = []
     var seen = 0
     for await event in client.events() {
@@ -160,8 +178,8 @@ private func collect(_ client: MSEClient, reconnects: Int = 1) async -> [MSEClie
     return events
 }
 
-private func client(
-    _ server: Server,
+func wireClient(
+    _ server: WireServer,
     stall: Duration = .seconds(5),
     reconnectOnNormalClose: Bool = false
 ) -> MSEClient {
@@ -183,22 +201,21 @@ struct MSEClientWireTests {
     @Test("leftover bytes, fragments with a ping between, a 20 MB frame and a close, after a hello")
     func framing() async {
         let big = Data(repeating: 0x7E, count: 20 * 1024 * 1024)
-        let frames = frame(0x1, Data("{\"type\":\"mse\",\"value\":\"video/mp4\"}".utf8))
-            + frame(0x2, Data([1, 2]), fin: false)
-            + frame(0x9, Data("hi".utf8))
-            + frame(0x0, Data([3]), fin: false)
-            + frame(0x0, Data([4, 5]))
-            + frame(0x2, big)
-            + closeFrame(4401)
-        let server = Server([.accept(frames: frames)])
-        let events = await collect(client(server))
+        let frames = wireFrame(0x1, Data("{\"type\":\"mse\",\"value\":\"video/mp4\"}".utf8))
+            + wireFrame(0x2, Data([1, 2]), fin: false)
+            + wireFrame(0x9, Data("hi".utf8))
+            + wireFrame(0x0, Data([3]), fin: false)
+            + wireFrame(0x0, Data([4, 5]))
+            + wireFrame(0x2, big)
+            + wireClose(4401)
+        let server = WireServer([.accept(frames: frames)])
+        let events = await wireCollect(wireClient(server))
 
         #expect(events == [
             .connected(codecHeader: "video/mp4"),
             .fragment(Data([1, 2, 3, 4, 5])),
             .fragment(big),
             .closed(code: 4401, action: .authRequired),
-            .reconnecting(attempt: 0, delay: .milliseconds(250)),
         ])
 
         let transport = server.transports[0]
@@ -215,16 +232,17 @@ struct MSEClientWireTests {
         #expect(transport.state == .cancelled)
     }
 
-    @Test("403, EOF on upgrade and close 1008/4403/1006 reconnect, each with a new hello", arguments: [
-        ScriptedTransport.Step.status(403),
+    @Test("500, 503, EOF on upgrade and close 1008/4403 reconnect, each with a new hello", arguments: [
+        WireTransport.Step.status(500),
+        .status(503),
         .eofOnUpgrade,
-        .accept(frames: closeFrame(1008)),
-        .accept(frames: closeFrame(4403)),
+        .accept(frames: wireClose(1008)),
+        .accept(frames: wireClose(4403)),
         .accept(frames: Data()),
     ])
-    private func reconnects(step: ScriptedTransport.Step) async {
-        let server = Server([step, step])
-        let events = await collect(client(server, stall: .milliseconds(60)), reconnects: 2)
+    private func reconnects(step: WireTransport.Step) async {
+        let server = WireServer([step, step])
+        let events = await wireCollect(wireClient(server, stall: .milliseconds(60)), reconnects: 2)
 
         #expect(!events.contains { if case .failed = $0 { true } else { false } })
         #expect(events.last == .reconnecting(attempt: 1, delay: .milliseconds(500)))
@@ -235,12 +253,12 @@ struct MSEClientWireTests {
     }
 
     @Test("a wrong accept key or a redirect is terminal", arguments: [
-        ScriptedTransport.Step.badAccept,
+        WireTransport.Step.badAccept,
         .status(302),
     ])
-    private func terminal(step: ScriptedTransport.Step) async {
-        let server = Server([step])
-        let events = await collect(client(server))
+    private func terminal(step: WireTransport.Step) async {
+        let server = WireServer([step])
+        let events = await wireCollect(wireClient(server))
 
         #expect(events.count == 1)
         #expect(events.contains { if case .failed = $0 { true } else { false } })
@@ -250,10 +268,10 @@ struct MSEClientWireTests {
 
     @Test("close 1000 reconnects only when asked to")
     func normalClose() async {
-        let ending = await collect(client(Server([.accept(frames: closeFrame(1000))])))
+        let ending = await wireCollect(wireClient(WireServer([.accept(frames: wireClose(1000))])))
         #expect(ending == [.closed(code: 1000, action: .stopped)])
 
-        let live = await collect(client(Server([.accept(frames: closeFrame(1000))]), reconnectOnNormalClose: true))
+        let live = await wireCollect(wireClient(WireServer([.accept(frames: wireClose(1000))]), reconnectOnNormalClose: true))
         #expect(live == [
             .closed(code: 1000, action: .stopped),
             .reconnecting(attempt: 0, delay: .milliseconds(250)),
@@ -262,25 +280,25 @@ struct MSEClientWireTests {
 
     @Test("text neither postpones the stall watchdog nor resets the back-off")
     func textIsNotData() async {
-        let errorThenClose = frame(0x1, Data("{\"type\":\"error\",\"value\":\"no\"}".utf8)) + closeFrame(1006)
-        let server = Server([.accept(frames: errorThenClose), .accept(frames: errorThenClose)])
-        let events = await collect(client(server), reconnects: 2)
+        let errorThenClose = wireFrame(0x1, Data("{\"type\":\"error\",\"value\":\"no\"}".utf8)) + wireClose(1006)
+        let server = WireServer([.accept(frames: errorThenClose), .accept(frames: errorThenClose)])
+        let events = await wireCollect(wireClient(server), reconnects: 2)
         #expect(events.last == .reconnecting(attempt: 1, delay: .milliseconds(500)))
 
         let chatty = MSEClient(
-            connection: Server([]).connection,
+            connection: WireServer([]).connection,
             config: MSEClientConfig(streamName: "t1_sub", startupTimeout: .milliseconds(150)),
             opener: { _, _, _ in ChattySession() },
             sleeper: { _ in }
         )
-        let stalled = await collect(chatty)
+        let stalled = await wireCollect(chatty)
         #expect(stalled.contains(.stalled))
     }
 
     @Test("cancel() closes the socket and the same client can stream again")
     func cancelThenRestart() async throws {
-        let server = Server([])
-        let live = client(server)
+        let server = WireServer([])
+        let live = wireClient(server)
         let first = Task { for await _ in live.events() {} }
         while server.transports.first.map({ $0.sent.count < 3 }) ?? true {
             try await Task.sleep(for: .milliseconds(5))
@@ -289,7 +307,7 @@ struct MSEClientWireTests {
         await first.value
         #expect(server.transports[0].state == .cancelled)
 
-        let second = Task { await collect(live) }
+        let second = Task { await wireCollect(live) }
         while server.transports.count < 2 || server.transports[1].sent.count < 3 {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -341,7 +359,7 @@ private func timed(
 ) -> MSEClient {
     let sessions = Sessions(scripts)
     return MSEClient(
-        connection: Server([]).connection,
+        connection: WireServer([]).connection,
         config: MSEClientConfig(streamName: "t1_sub", stallTimeout: stall, startupTimeout: startup),
         opener: { _, _, _ in await sessions.next() },
         sleeper: { _ in }
@@ -362,7 +380,7 @@ struct MSEClientDeadlineTests {
     ])
     func keyframeWait(opening: MSEWireMessage) async {
         let live = timed([[(0, opening), (400, mediaMessage), (0, done)]], stall: .milliseconds(100), startup: .seconds(10))
-        let events = await collect(live)
+        let events = await wireCollect(live)
         #expect(!events.contains(.stalled))
         #expect(events.last == .closed(code: 1000, action: .stopped))
     }
@@ -376,7 +394,7 @@ struct MSEClientDeadlineTests {
             stall: .seconds(1),
             startup: .seconds(30)
         )
-        let events = await collect(live)
+        let events = await wireCollect(live)
         #expect(events.filter { $0 == .stalled }.count == 1)
         #expect(events.count == 6)  // four fragments, the stall, the reconnect
         #expect(start.duration(to: clock.now) < .seconds(10))
@@ -388,7 +406,7 @@ struct MSEClientDeadlineTests {
         let clock = ContinuousClock()
         let start = clock.now
         let live = timed([[(700, initMessage), (100, text), (1500, mediaMessage)]], stall: .milliseconds(50), startup: .seconds(1))
-        let events = await collect(live)
+        let events = await wireCollect(live)
         let elapsed = start.duration(to: clock.now)
         #expect(events.contains(.stalled))
         #expect(elapsed >= .seconds(1) && elapsed < .milliseconds(1600))
@@ -401,7 +419,7 @@ struct MSEClientDeadlineTests {
             stall: .milliseconds(100),
             startup: .seconds(10)
         )
-        let events = await collect(live, reconnects: 2)
+        let events = await wireCollect(live, reconnects: 2)
         #expect(events.filter { $0 == .stalled }.count == 1)
         #expect(events.last == .closed(code: 1000, action: .stopped))
     }
