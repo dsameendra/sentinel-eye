@@ -34,6 +34,7 @@ MAX_SESSIONS = 4
 SPEED_BUDGET = 16
 NICE_SPEEDS = ("0.125", "0.25", "0.5", "1", "2", "4", "8", "16")
 BANDWIDTH_MSG = "The recorder can't play this many cameras this fast — lower the speed, or show fewer cameras."
+BUSY_MSG = "The recorder's playback sessions are all in use — try again shortly."
 KEEPALIVE_S = 10         # a held (RTSP-paused) session sends OPTIONS this often: nothing else shows it's in use
 AUTO_HOLD_S = 5          # a consumer that stops reading for this long gets the feed paused for it (see _put)
 
@@ -280,8 +281,7 @@ class PlaybackReader:
         else:
             got = pool.acquire(timeout=25, speed=self.speed)
         if not got:
-            self.error = ("The recorder's playback sessions are all in use — try again shortly."
-                          if pool.busy >= pool.limit else BANDWIDTH_MSG)
+            self.error = BUSY_MSG if pool.busy >= pool.limit else BANDWIDTH_MSG
             self.q.put(("error", self.error))
             return
         self.waiting_for_slot = False

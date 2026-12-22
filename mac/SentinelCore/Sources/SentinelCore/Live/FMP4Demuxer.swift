@@ -120,8 +120,8 @@ public enum FMP4Event: Equatable, Sendable {
 /// Streaming fragmented MP4 (fMP4) demuxer backed by ``BoxBuffer``.
 public struct FMP4Demuxer: Sendable {
     private static let nonSyncSampleFlag: UInt32 = 0x0001_0000
-    /// go2rtc sends one sample per fragment; the cap stops a small `trun` from sizing a huge array.
-    private static let maxSamplesPerFragment = 1024
+    /// go2rtc sends one sample per message; the cap stops a message of small samples from sizing a huge array.
+    private static let maxSamplesPerPush = 1024
 
     private var boxBuffer: BoxBuffer
     private var pendingMoof: RawBox?
@@ -138,6 +138,8 @@ public struct FMP4Demuxer: Sendable {
     public mutating func push(_ chunk: Data) throws -> [FMP4Event] {
         let boxes = try boxBuffer.push(chunk)
         var events: [FMP4Event] = []
+        // Shared by all fragments of this push.
+        var sampleBudget = Self.maxSamplesPerPush
 
         for box in boxes {
             switch box.type {
@@ -157,7 +159,8 @@ public struct FMP4Demuxer: Sendable {
                 guard let config = currentConfig else {
                     throw FMP4DemuxError.malformedBox("fragment received before moov")
                 }
-                let samples = try Self.parseFragment(moof: moof, mdat: box, config: config)
+                let samples = try Self.parseFragment(moof: moof, mdat: box, config: config, maxSamples: sampleBudget)
+                sampleBudget -= samples.count
                 for sample in samples {
                     if !hasSeenKeyframe {
                         guard sample.isKeyframe else { continue }
@@ -194,6 +197,9 @@ public struct FMP4Demuxer: Sendable {
         var result: [ChildBox] = []
 
         while cursor < total {
+            guard result.count < BoxBuffer.maxBoxes else {
+                throw FMP4DemuxError.malformedBox("too many child boxes")
+            }
             let remaining = total - cursor
             guard remaining >= 8 else {
                 throw FMP4DemuxError.malformedBox("truncated child box header")
@@ -439,7 +445,9 @@ public struct FMP4Demuxer: Sendable {
 
     // MARK: - moof/mdat parsing
 
-    private static func parseFragment(moof: RawBox, mdat: RawBox, config: FMP4Config) throws -> [FMP4Sample] {
+    private static func parseFragment(
+        moof: RawBox, mdat: RawBox, config: FMP4Config, maxSamples: Int
+    ) throws -> [FMP4Sample] {
         var samples: [FMP4Sample] = []
         let moofChildren = try childBoxes(of: moof.payload)
         let mdatPayload = mdat.payload
@@ -509,8 +517,8 @@ public struct FMP4Demuxer: Sendable {
                 let hasCTSOffset = (flags & 0x000800) != 0
 
                 let perEntryBytes = (hasDuration ? 4 : 0) + (hasSize ? 4 : 0) + (hasFlags ? 4 : 0) + (hasCTSOffset ? 4 : 0)
-                guard Int(sampleCount) <= Self.maxSamplesPerFragment - samples.count else {
-                    throw FMP4DemuxError.malformedBox("too many samples in fragment")
+                guard Int(sampleCount) <= maxSamples - samples.count else {
+                    throw FMP4DemuxError.malformedBox("too many samples in one push")
                 }
                 guard Int(sampleCount) * perEntryBytes <= p.count - cursor else {
                     throw FMP4DemuxError.malformedBox("trun sample entries exceed box size")

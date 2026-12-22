@@ -191,7 +191,14 @@ a photo).
 
 ### Keyboard shortcuts
 
-Press `?` on Live or Playback for this list in the app.
+Press `?` on any screen for this list in the app.
+
+**Any screen**
+
+| Key | Action |
+|---|---|
+| `?` | Show or close the list |
+| `Esc` | Close a dialog or panel |
 
 **Live view — grid**
 
@@ -238,7 +245,12 @@ Press `?` on Live or Playback for this list in the app.
 | `F` | Full screen |
 
 On the Playback timeline itself (click it or Tab to it): `←` / `→` move the playhead (`Shift` for bigger
-steps), `Page Up` / `Page Down` by half the view, `+` / `-` zoom.
+steps), `Page Up` / `Page Down` by half the view, `+` / `-` zoom. On a focused export trim handle, `←` / `→`
+nudge it by 1 s (`Shift`: 10 s).
+
+On Events, `/` goes to the search field and `Enter` or `Space` previews the selected event. In the frame
+enhancer, `Space` or `Enter` selects the focused frame, arrows move between frames, the compare split and the
+region or plate box, `[` / `]` rotate the plate box (`0` sets it level), and `Enter` reads its text.
 
 ## How it works
 
@@ -398,6 +410,16 @@ The frontend is plain JavaScript with no build step. Natively a UI change just n
 backend (Python) change needs `./run.sh --native restart`; in Docker both need `./run.sh update` (the code is
 baked into the image).
 
+### What live view accepts from a browser
+
+The `/ws` live-view proxy never passes a browser's text to go2rtc as received. On every install it accepts only
+`mse`, `webrtc/offer` and `webrtc/candidate` messages, checks their shape (a malformed one closes the socket) and
+rewrites them. It removes the address candidates from an offer, and forwards a candidate only if it names the
+browser's own address or a `.local` name (only a `.local` name when the request carries
+`X-Forwarded-For`, for example through a reverse proxy). So a signed-in viewer can't name an arbitrary IP address for
+go2rtc to contact; a `.local` name is still looked up on your network, so it can lead to a device there that answers
+to it. The web player needs nothing changed. The same rule applies in Docker.
+
 ### GPU acceleration
 
 With the default "convert H.265 on the server" setting, every camera's main stream is re-encoded to H.264
@@ -481,8 +503,13 @@ password changed later.
 | Shared layout and camera order | | ✅ | ✅ |
 | Recorder connection, channels, all settings, accounts | | | ✅ |
 
+A viewer can still change layout, camera order and stream quality on Live; those choices are kept in that
+browser only and change nothing for anyone else.
+
 The server enforces this on every request and WebSocket; the interface just hides what you can't use. A
-viewer's copy of the settings doesn't include the recorder's address or login.
+viewer's or operator's copy of the settings doesn't include the recorder's address or login, and the channel
+stream path overrides are blank (they can carry a token). Their error messages leave out what only an admin should
+see (recorder address, login, stream paths): they get one of the app's own messages or a general one.
 
 - **Two-factor authentication:** each person can turn it on from the account menu (any authenticator app),
   with ten single-use recovery codes. **Require two-factor for admins** makes it mandatory for them.
@@ -512,6 +539,8 @@ only as hashes); `./run.sh backup` includes it.
 The activity log (Settings → Security & sign-in) records sign-ins and account changes, and also settings
 saves (which sections and connection fields changed — never their values), recorder retries, exports
 (created, downloaded, cancelled), bookmarks (created, edited, deleted), event CSV exports and model downloads.
+
+The server's interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off for everyone.
 
 How it's protected, what's in scope, and how to report a vulnerability privately: [SECURITY.md](SECURITY.md).
 
@@ -552,7 +581,7 @@ Camera **More** opens a bounded menu for zoom, quality, snapshots, replay and pi
 
 ![Event review in the light theme](docs/screenshots/light-events.jpg)
 
-Online updates use a network-first static shell (`adaptive-v36`), with unchanged install identity and routes. Completely close and relaunch the installed app online to refresh it; reinstalling is not required. iPhone portrait navigation includes destination titles; landscape stays icon-only, and the iPad/iPhone landscape navigation and account controls stay anchored across pages. Playback fullscreen uses a bottom chrome panel on desktop and a safe-area-aware dock on touch devices. The [validation record](docs/adaptive-ui-validation.md) distinguishes local checks from pending native-device and recorder acceptance.
+Online updates use a network-first static shell (`adaptive-v41`), with unchanged install identity and routes. Completely close and relaunch the installed app online to refresh it; reinstalling is not required. iPhone portrait navigation includes destination titles; landscape stays icon-only, and the iPad/iPhone landscape navigation and account controls stay anchored across pages. Playback fullscreen uses a bottom chrome panel on desktop and a safe-area-aware dock on touch devices. The [validation record](docs/adaptive-ui-validation.md) distinguishes local checks from pending native-device and recorder acceptance.
 
 ### Channel-zero: the recorder's own overview
 
@@ -651,14 +680,14 @@ and derives the go2rtc credentials from it. It is never logged. An empty value (
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`. From U-98 the proof (label `sentinel-eye/app-hello/v2`) is bound to the connection: it covers this connection's server and client IP and port as the backend sees them, so a relay between app and backend cannot forge one the app accepts. The route also answers `400` for any proxy header (`Forwarded`, `X-Forwarded-*`, `Via`, ...) or a missing endpoint (ports are 1-65535; port 0 is refused). The Mac bundle starts the backend with `mac/SentinelEye/Resources/serve.py` (explicit `--bind` sockets, never `0.0.0.0`, `proxy_headers=False`); `run.sh` and Docker keep the uvicorn CLI unchanged.
 With the secret set, `app/go2rtc.py` wraps an `exec:` path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes, because go2rtc splits the source on whitespace and the app's data dir is under `Application Support`. A path containing `"`, a newline, `#`, `{` or `}`, or that is not valid UTF-8, cannot be passed (go2rtc cuts sources at `#` and `{output}` is its template): that channel's streams are left out and nothing logs the path. With the secret unset the strings are unchanged.
 With the secret set, `app/go2rtc.py` also moves go2rtc's API to a fresh owner-only (`0700`) Unix socket (refusing paths over 103 bytes without logging them) with derived credentials, `local_auth: true`, and `allow_paths: ["/api/streams", "/api/ws"]`; picks a random loopback RTSP port outside the reserved port list (killing and respawning up to 5 times if `lsof` shows another PID owning it); spawns go2rtc with `umask 0077`; restricts WebRTC candidates and filters to loopback unless `SENTINEL_WEBRTC_BIND` is an RFC 1918 IPv4 address present on a local interface; and replaces public stream and preload names with 32-character lowercase hex HMAC-SHA256 names (`appsecret.internal_stream_name`, shared vectors `tools/vectors/go2rtc_streams.json`). With the secret unset, config rendering and spawning are unchanged.
-With the secret set, backend calls to go2rtc (`Go2rtc._get`, `Go2rtc.status`, and the `/ws` proxy in `app/server.py`) dial that Unix socket with HTTP Basic auth (`sentinel:<derived>`), translate internal stream names back to public names before returning status (dropping unknown internal names), and filter client-to-go2rtc `/ws` signalling: strict JSON shape validation (duplicate keys in any case, extra keys, non-string fields, or invalid JSON close with `1008`), binary and disallowed message types are dropped (logged at most once per connection without payload), only `mse` is allowed when LAN access is off, and when LAN access is on `webrtc/offer` strips all `a=candidate:` lines while `webrtc/candidate` allows only UDP `typ host` candidates for the connected peer IP or a `.local` mDNS hostname. With the secret unset, TCP calls and `/ws` forwarding are unchanged.
+With the secret set, backend calls to go2rtc (`Go2rtc._get`, `Go2rtc.status`, and the `/ws` proxy in `app/server.py`) dial that Unix socket with HTTP Basic auth (`sentinel:<derived>`), translate internal stream names back to public names before returning status (dropping unknown internal names), and filter client-to-go2rtc `/ws` signalling: strict JSON shape validation (duplicate keys in any case, extra keys, non-string fields, or invalid JSON close with `1008`), binary and disallowed message types are dropped (logged at most once per connection without payload), only `mse` is allowed when LAN access is off, and when LAN access is on `webrtc/offer` strips all `a=candidate:` lines while `webrtc/candidate` allows only UDP `typ host` candidates for the connected peer IP or a `.local` mDNS hostname. With the secret unset, go2rtc is reached over TCP and `/ws` applies the filter described under *What live view accepts from a browser*.
 
 With the secret set, the unencrypted `_main_h264` transcode source in `app/go2rtc.py` chains from the internal main stream (`ffmpeg:<internal_main>#video=h264<hw>`) instead of passing the recorder's RTSP URL and credentials to ffmpeg's argv (encrypted `exec:` sources are unchanged). With the secret unset, `_main_h264` uses the direct RTSP URL as before.
 
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
 
 With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.
-When the secret is set, the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off and answer 404 to everyone. With it unset they are served as before.
+The interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off on every install, with or without the secret.
 
 ## Contributing
 
