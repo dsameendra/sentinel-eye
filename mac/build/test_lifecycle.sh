@@ -35,6 +35,10 @@ fi
 if [[ ! -x "$STAGE/bin/go2rtc" && -x "$MAIN/bin/go2rtc" ]]; then
   cp "$MAIN/bin/go2rtc" "$STAGE/bin/go2rtc"
 fi
+# The backend refuses to start without both media tools. Nothing is decoded here (no recorder), so stand-ins do.
+for tool in ffmpeg ffprobe; do
+  [[ -x "$STAGE/bin/$tool" ]] || ln -sf /usr/bin/false "$STAGE/bin/$tool"
+done
 cp "$REPO/mac/SentinelEye/Resources/guardian.py" \
    "$REPO/mac/SentinelEye/Resources/launch.py" \
    "$REPO/mac/SentinelEye/Resources/serve.py" \
