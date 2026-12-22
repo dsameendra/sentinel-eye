@@ -30,38 +30,123 @@ public enum PlaybackEvent: Equatable, Sendable {
     case finished(PlaybackCloseDisposition, closeCode: Int?)
 }
 
-/// One playback session on `/api/playback/ws` (PLAYBACK-WS-PROTOCOL.md). Transport: a plain URLSession WebSocket
-/// (U-92 replaces it with the hardened one). Cancelling the stream (dropping the iteration) closes the socket, which
-/// releases the recorder session.
+/// One open playback session: its events, a way to talk to the server and a way to hang up.
+public struct PlaybackConnection: Sendable {
+    /// Ends after `.finished`. Dropping the stream closes the socket.
+    public let events: AsyncStream<PlaybackEvent>
+    /// Never blocks; commands leave in the order given.
+    public let send: @Sendable (PlaybackCommand) -> Void
+    public let close: @Sendable () -> Void
+
+    public init(events: AsyncStream<PlaybackEvent>, send: @escaping @Sendable (PlaybackCommand) -> Void,
+                close: @escaping @Sendable () -> Void) {
+        self.events = events
+        self.send = send
+        self.close = close
+    }
+}
+
+/// Opens one recorder session (`start` is ISO 8601, `speed` a nice speed).
+public typealias PlaybackConnector = @Sendable (_ channel: String, _ start: String, _ speed: String) -> PlaybackConnection
+
+/// One playback session on `/api/playback/ws` (PLAYBACK-WS-PROTOCOL.md). The app builds it on a
+/// `VerifiedConnection`, so every upgrade is preceded by a hello on its own connection (AC-029, AC-030); the
+/// `baseURL` form is a plain URLSession WebSocket for tests. Cancelling the stream (dropping the iteration) closes
+/// the socket, which releases the recorder session.
 public struct PlaybackSocket: Sendable {
     public let baseURL: URL
     public let sessionCookie: String?
     public let configuration: PlaybackSocketConfiguration
+    private let connection: VerifiedConnection?
 
     public init(baseURL: URL, sessionCookie: String?, configuration: PlaybackSocketConfiguration = .default) {
         self.baseURL = baseURL
         self.sessionCookie = sessionCookie
         self.configuration = configuration
+        self.connection = nil
+    }
+
+    public init(connection: VerifiedConnection, sessionCookie: String?,
+                configuration: PlaybackSocketConfiguration = .default) {
+        var origin = URLComponents()
+        origin.scheme = "http"
+        origin.host = connection.host.contains(":") && !connection.host.hasPrefix("[")
+            ? "[\(connection.host)]" : connection.host
+        origin.port = Int(connection.port)
+        // The host is only ever a loopback literal; anything else makes `url(base:)` fail the session.
+        self.baseURL = origin.url ?? URL(fileURLWithPath: "/")
+        self.sessionCookie = sessionCookie
+        self.configuration = configuration
+        self.connection = connection
     }
 
     /// Pull-based: the next message is read from the socket only while fewer than `PlaybackSocket.maxUnconsumed`
     /// events wait for the consumer. A consumer that stops reading therefore stops `receive()`, TCP backs up and
     /// the server's auto-hold pauses the recorder feed instead of this process growing without bound (AC-431).
     public func open(channel: String, start: String, speed: String) -> AsyncStream<PlaybackEvent> {
+        connect(channel: channel, start: start, speed: speed).events
+    }
+
+    public func connect(channel: String, start: String, speed: String) -> PlaybackConnection {
         let pump = Pump(capacity: Self.maxUnconsumed)
+        let outbox = Outbox()
         let task = Task {
-            await run(channel: channel, start: start, speed: speed, pump: pump)
+            await run(channel: channel, start: start, speed: speed, pump: pump, outbox: outbox)
             pump.finish()
         }
         // Dropping the stream (or its iterator) releases the handle, which tears the socket down.
         let handle = Handle(pump: pump, task: task)
-        return AsyncStream(unfolding: { await handle.pump.next() }, onCancel: { handle.close() })
+        return PlaybackConnection(
+            events: AsyncStream(unfolding: { await handle.pump.next() }, onCancel: { handle.close() }),
+            send: { outbox.put($0.jsonString) },
+            close: { handle.close() })
     }
 
     public static let maxUnconsumed = 8
     static let handshakeTimeout: Duration = .seconds(10)
     static let pingInterval: Duration = .seconds(10)
     static let pongDeadline: Duration = .seconds(20)
+
+    /// Commands waiting for the socket. They are sent only on a change of state, so a full box means a wedged
+    /// socket, which the liveness watchdog ends.
+    private final class Outbox: @unchecked Sendable {
+        private static let capacity = 64
+        private let lock = NSLock()
+        private var queue: [String] = []
+        private var waiter: CheckedContinuation<String?, Never>?
+
+        func put(_ text: String) {
+            let waiting: CheckedContinuation<String?, Never>? = lock.withLock {
+                if let c = waiter { waiter = nil; return c }
+                if queue.count < Self.capacity { queue.append(text) }
+                return nil
+            }
+            waiting?.resume(returning: text)
+        }
+
+        /// The next command, or nil when the calling task is cancelled.
+        func next() async -> String? {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+                    enum Step { case value(String), end, wait }
+                    let step: Step = lock.withLock {
+                        if Task.isCancelled { return .end }
+                        if !queue.isEmpty { return .value(queue.removeFirst()) }
+                        waiter = c
+                        return .wait
+                    }
+                    switch step {
+                    case .value(let text): c.resume(returning: text)
+                    case .end: c.resume(returning: nil)
+                    case .wait: break
+                    }
+                }
+            } onCancel: {
+                let c: CheckedContinuation<String?, Never>? = lock.withLock { defer { waiter = nil }; return waiter }
+                c?.resume(returning: nil)
+            }
+        }
+    }
 
     private final class Handle: @unchecked Sendable {
         let pump: Pump
@@ -157,7 +242,7 @@ public struct PlaybackSocket: Sendable {
 
     // MARK: - one open() = up to 1 + maxRetries attempts
 
-    private func run(channel: String, start: String, speed: String, pump: Pump) async {
+    private func run(channel: String, start: String, speed: String, pump: Pump, outbox: Outbox) async {
         guard let url = Self.url(base: baseURL, channel: channel, start: start, speed: speed) else {
             pump.push(.finished(.failed, closeCode: nil))
             return
@@ -166,9 +251,13 @@ public struct PlaybackSocket: Sendable {
         while !Task.isCancelled {
             attempt += 1
             pump.push(.attempt(attempt))
-            let result = await connectOnce(url: url, pump: pump)
+            let result = if let connection {
+                await connectVerified(connection, url: url, pump: pump, outbox: outbox)
+            } else {
+                await connectOnce(url: url, pump: pump, outbox: outbox)
+            }
             guard !Task.isCancelled else { return }
-            if result.livenessFailed {
+            if result.livenessFailed || result.impostor {
                 pump.push(.finished(.failed, closeCode: nil))
                 return
             }
@@ -190,6 +279,8 @@ public struct PlaybackSocket: Sendable {
         var closeCode: Int?
         var receivedSegment: Bool
         var livenessFailed = false
+        /// The listener answered the hello and failed it: a hard failure, never retried (AC-029).
+        var impostor = false
     }
 
     /// State shared by the reader and the watchdog of one attempt.
@@ -197,15 +288,112 @@ public struct PlaybackSocket: Sendable {
         private let lock = NSLock()
         private var _received = false
         private var _failed = false
-        private var _pingSince: ContinuousClock.Instant?
+        private var _closeCode: Int?
         var received: Bool { get { lock.withLock { _received } } set { lock.withLock { _received = newValue } } }
         var livenessFailed: Bool { get { lock.withLock { _failed } } set { lock.withLock { _failed = newValue } } }
-        func pinged(at t: ContinuousClock.Instant) { lock.withLock { if _pingSince == nil { _pingSince = t } } }
-        func ponged() { lock.withLock { _pingSince = nil } }
-        var pingSince: ContinuousClock.Instant? { lock.withLock { _pingSince } }
+        var closeCode: Int? { get { lock.withLock { _closeCode } } set { lock.withLock { _closeCode = newValue } } }
+        let liveness = SocketLiveness()
     }
 
-    private func connectOnce(url: URL, pump: Pump) async -> Outcome {
+    private static func deliver(text: String, to pump: Pump, state: AttemptState) {
+        guard let note = PlaybackNote.parse(text) else { return }
+        switch note {
+        case .playing, .segment: state.received = true
+        default: break
+        }
+        pump.push(.note(note))
+    }
+
+    private static func deliver(data: Data, to pump: Pump, state: AttemptState) {
+        guard let frame = PlaybackFrameParser.parse(data) else { return }
+        state.received = true
+        pump.push(.frame(frame))
+    }
+
+    /// A ping every `pingInterval`; returns true when one stays unanswered for `pongDeadline` of waiting, false
+    /// when cancelled. A held feed sends no media, so the pong, not traffic, is the proof of life. `ping` must
+    /// not block: a send stuck behind a full socket must not stop the watch.
+    private static func watch(_ liveness: SocketLiveness, ping: @Sendable () -> Void) async -> Bool {
+        let clock = ContinuousClock()
+        var nextPing = clock.now + pingInterval
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(1)) } catch { return false }
+            if liveness.isDead(after: pongDeadline) { return true }
+            if clock.now >= nextPing {
+                nextPing = clock.now + pingInterval
+                liveness.pinged()
+                ping()
+            }
+        }
+        return false
+    }
+
+    // MARK: - one attempt over the verified connection
+
+    private func connectVerified(_ connection: VerifiedConnection, url: URL, pump: Pump,
+                                 outbox: Outbox) async -> Outcome {
+        let state = AttemptState()
+        let socket: LoopbackWebSocketSession
+        do {
+            guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                return Outcome(closeCode: nil, receivedSegment: false)
+            }
+            socket = try await LoopbackWebSocketSession.open(
+                connection: connection,
+                path: parts.percentEncodedPath + "?" + (parts.percentEncodedQuery ?? ""),
+                cookie: sessionCookie,
+                maximumMessageSize: configuration.maximumMessageSize,
+                timeout: Self.handshakeTimeout,
+                liveness: state.liveness)
+        } catch {
+            return Outcome(closeCode: nil, receivedSegment: false,
+                           impostor: (error as? VerifiedConnectionError)?.listenerFailedHello ?? false)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                while !Task.isCancelled {
+                    // Only read while the consumer keeps up (AC-431).
+                    guard await pump.waitForSpace() else { return }
+                    let message: MSEWireMessage
+                    do {
+                        message = try await socket.receive()
+                    } catch VerifiedConnectionError.invalidRequest {
+                        state.closeCode = 1009   // over maximumMessageSize: failed, not a finished feed
+                        return
+                    } catch {
+                        return
+                    }
+                    switch message {
+                    case .text(let text): Self.deliver(text: text, to: pump, state: state)
+                    case .binary(let data): Self.deliver(data: data, to: pump, state: state)
+                    case .closed(let code, _):
+                        state.closeCode = code.map(Int.init)
+                        return
+                    }
+                }
+            }
+            group.addTask {
+                // A failed send is left to the reader, which sees why the socket ended.
+                while let text = await outbox.next() { try? await socket.sendText(text) }
+            }
+            group.addTask {
+                if await Self.watch(state.liveness, ping: { Task { try? await socket.ping() } }) {
+                    state.livenessFailed = true
+                    await socket.abort()
+                }
+            }
+            await group.next()
+            group.cancelAll()
+            await group.waitForAll()
+        }
+        await socket.close()
+        return Outcome(closeCode: state.closeCode, receivedSegment: state.received,
+                       livenessFailed: state.livenessFailed)
+    }
+
+    // MARK: - one attempt over URLSession
+
+    private func connectOnce(url: URL, pump: Pump, outbox: Outbox) async -> Outcome {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false   // the cookie below is sent as given, nothing else is added
@@ -226,21 +414,13 @@ public struct PlaybackSocket: Sendable {
                         // Only read while the consumer keeps up (AC-431).
                         guard await pump.waitForSpace() else { break }
                         let message: URLSessionWebSocketTask.Message
+                        state.liveness.willRead()
                         do { message = try await socket.receive() } catch { break }
+                        state.liveness.didRead()
                         switch message {
-                        case .string(let text):
-                            guard let note = PlaybackNote.parse(text) else { continue }
-                            switch note {
-                            case .playing, .segment: state.received = true
-                            default: break
-                            }
-                            pump.push(.note(note))
-                        case .data(let data):
-                            guard let frame = PlaybackFrameParser.parse(data) else { continue }
-                            state.received = true
-                            pump.push(.frame(frame))
-                        @unknown default:
-                            continue
+                        case .string(let text): Self.deliver(text: text, to: pump, state: state)
+                        case .data(let data): Self.deliver(data: data, to: pump, state: state)
+                        @unknown default: continue
                         }
                     }
                 }
@@ -250,18 +430,16 @@ public struct PlaybackSocket: Sendable {
                         if !Task.isCancelled && !watcher.isOver { socket.cancel(with: .goingAway, reason: nil) }
                         return
                     }
-                    // Liveness: a ping every pingInterval; an unanswered one for pongDeadline fails the socket. A
-                    // held feed sends no media, so the pong, not traffic, is the proof of life.
-                    let clock = ContinuousClock()
-                    while !Task.isCancelled {
-                        do { try await Task.sleep(for: Self.pingInterval) } catch { return }
-                        if let since = state.pingSince, clock.now - since >= Self.pongDeadline {
-                            state.livenessFailed = true
-                            socket.cancel(with: .goingAway, reason: nil)
-                            return
-                        }
-                        state.pinged(at: clock.now)
-                        socket.sendPing { error in if error == nil { state.ponged() } }
+                    let sender = Task {
+                        while let text = await outbox.next() { try? await socket.send(.string(text)) }
+                    }
+                    defer { sender.cancel() }
+                    let dead = await Self.watch(state.liveness, ping: {
+                        socket.sendPing { error in if error == nil { state.liveness.ponged() } }
+                    })
+                    if dead {
+                        state.livenessFailed = true
+                        socket.cancel(with: .goingAway, reason: nil)
                     }
                 }
                 await group.next()
@@ -394,5 +572,15 @@ public struct PlaybackSocket: Sendable {
         c.path = "/api/playback/ws"
         c.percentEncodedQuery = "channel=\(enc(channel))&start=\(enc(start))&speed=\(enc(speed))"
         return c.url
+    }
+}
+
+private extension VerifiedConnectionError {
+    /// The reasons `VerifiedConnection` gives for a listener that did answer the hello, wrongly. Anything else
+    /// (nothing listening, a timeout, a dropped connection) is a backend that may still be starting.
+    var listenerFailedHello: Bool {
+        guard case .unverified(_, let reason) = self else { return false }
+        return ["invalid hello proof", "hello purpose mismatch", "malformed hello JSON"].contains(reason)
+            || reason.hasPrefix("unexpected hello status")
     }
 }
