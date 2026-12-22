@@ -13,8 +13,8 @@
 // starts it at its first frame, playing the keyframe pre-roll as before.
 //
 // Memory: what arrives is kept *encoded* (~5 KB a frame on this recorder, ~40 KB a keyframe): a few seconds ahead
-// of T to ride out the recorder's bursty delivery, and up to a minute behind it for stepping back. Only a handful
-// of frames around T are decoded at any time (decoded 1080p frames are ~3 MB each and hold decoder memory, so
+// of T to ride out the recorder's bursty delivery, and up to a minute (at most FEED.maxBytes) behind it for
+// stepping back. Only a handful of frames around T are decoded at any time (decoded 1080p frames are ~3 MB each and hold decoder memory, so
 // they are closed as soon as they fall out of that window). Stepping back past the decoded ones re-decodes from
 // the keyframe before (spec 7.5's "decode the preceding GOP and walk it"), from memory, not from the recorder.
 //
@@ -325,7 +325,9 @@ export class WCPlayer {
     if (this.ws?.readyState !== WebSocket.OPEN || !this.segment) return;
     const n = this.dispT.length;
     const ahead = aheadWall({ newest: n ? this.dispT[n - 1] : null }, T, this.clock.speed);
-    const plan = feedPlan(ahead, this.feed, { speed: this.clock.speed, maxSpeed: this._maxSpeed(), bytes: this.bytes });
+    // Only bytes ahead of T count against the cap: footage kept behind it must not stall the feed (_evict bounds that).
+    const bytes = this._bytesAhead(T);
+    const plan = feedPlan(ahead, this.feed, { speed: this.clock.speed, maxSpeed: this._maxSpeed(), bytes });
     if (plan.hold !== this.feed.hold) {
       this._send({ type: plan.hold ? 'hold' : 'resume' });
       this.feed.hold = plan.hold;
@@ -336,17 +338,32 @@ export class WCPlayer {
     }
     // An older server ignores "hold": past twice the cap, stop taking more (the feed ends here and Playback
     // reopens it at T when T gets there) rather than growing without bound.
-    if (this.bytes > 2 * FEED.maxBytes) this.disconnectSocket(true);
+    if (bytes > 2 * FEED.maxBytes) this.disconnectSocket(true);
   }
 
-  /** Drop encoded footage more than KEEP_ENCODED_BEHIND_S behind T, from a keyframe on (what's kept must decode). */
+  /** Encoded bytes of footage after T. Displayable chunks are in time order, so the walk back stops at the first one
+   * at or before T; re-sent ones (not displayable) can be older than what arrived before them. */
+  _bytesAhead(T) {
+    let bytes = 0;
+    for (let k = this.chunks.length - 1; k >= 0; k--) {
+      const c = this.chunks[k];
+      if (c.t > T) bytes += c.data.byteLength;
+      else if (c.shown) break;
+    }
+    return bytes;
+  }
+
+  /** Drop encoded footage more than KEEP_ENCODED_BEHIND_S behind T, or more than FEED.maxBytes of it, from a
+   * keyframe on (what's kept must decode, so the group of pictures T is in always stays). */
   _evict(T) {
     const limit = T - KEEP_ENCODED_BEHIND_S;
-    let cut = -1;
+    const behind = this.bytes - this._bytesAhead(T);
+    let cut = -1, before = 0, dropped = 0;
     for (let i = this.base; i < Math.min(this.decodePos, this._end); i++) {
       const c = this._chunk(i);
-      if (c.t > limit) break;
-      if (c.key && i > this.base) cut = i;
+      if (c.t > T) break;
+      if (c.key && i > this.base && (c.t <= limit || behind - dropped > FEED.maxBytes)) { cut = i; dropped = before; }
+      before += c.data.byteLength;
     }
     if (cut <= this.base) return;
     const n = cut - this.base;
