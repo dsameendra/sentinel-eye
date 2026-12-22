@@ -522,6 +522,8 @@ The activity log (Settings → Security & sign-in) records sign-ins and account 
 saves (which sections and connection fields changed — never their values), recorder retries, exports
 (created, downloaded, cancelled), bookmarks (created, edited, deleted), event CSV exports and model downloads.
 
+The server's interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off for everyone.
+
 How it's protected, what's in scope, and how to report a vulnerability privately: [SECURITY.md](SECURITY.md).
 
 ## Installing as an app
@@ -667,7 +669,7 @@ With the secret set, the unencrypted `_main_h264` transcode source in `app/go2rt
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
 
 With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.
-When the secret is set, the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off and answer 404 to everyone. With it unset they are served as before.
+The interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off on every install, with or without the secret.
 
 ## Contributing
 

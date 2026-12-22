@@ -864,7 +864,7 @@ With the secret set, `go2rtc.source_for` chains unencrypted `_main_h264` transco
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
 
 With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.
-When the secret is set, the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off and answer 404 to everyone. With it unset they are served as before.
+The interactive API docs are closed on every install; see *API docs closed* below.
 
 ## Live signalling filter (every install)
 
@@ -884,3 +884,9 @@ a phone sends a `.local` name. With the secret set and LAN access off, only `mse
 `configured` for the connection, and returns each channel's `sub_path`, `main_path` and `playback_path` as `""`,
 because a free-form path can carry a token (`docs/mac/PARITY.md` B-009). Admins, including a no-accounts install, get
 the saved values. Only the response is changed, never the stored settings.
+
+## API docs closed
+
+`app/server.py` builds FastAPI with `docs_url`, `redoc_url` and `openapi_url` all `None` on every install (`run.sh`,
+Docker and the macOS app; `docs/mac/SPEC.md` H-5, AC-005). `/docs`, `/redoc` and `/openapi.json` answer 404 to anyone
+signed in, including a no-accounts admin; a signed-out caller gets the sign-in gate's usual answer.

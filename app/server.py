@@ -91,9 +91,9 @@ async def lifespan(app):
     p.stop()
 
 
-# Why: the API docs are closed (404) when the macOS app started this backend (H-5); unset keeps FastAPI's defaults.
-_DOCS = {"docs_url": None, "redoc_url": None, "openapi_url": None} if appsecret.enabled() else {}
-app = FastAPI(title="Sentinel Eye", lifespan=lifespan, **_DOCS)
+# No /docs, /redoc or /openapi.json on any install (H-5): they are not public routes, the web UI never calls them,
+# and they list every route to whoever is signed in.
+app = FastAPI(title="Sentinel Eye", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.middleware("http")(auth_api.gate)
 
 
