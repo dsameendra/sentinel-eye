@@ -64,6 +64,7 @@ change logged here.
 | U-28 | `mac/u28-design-system` | `docs/mac/frozen/U-28.md` | frozen (fails to compile until `SentinelCore/DesignSystem` and `SentinelEye/DesignSystem` land) |
 | U-70 | `mac/u70-bundle-build` | `docs/mac/frozen/U-70.md` | frozen (fails until productised `mac/build/` scripts and expanded `pins.env` land) |
 | U-39 | `mac/u39-playback-panes` | `docs/mac/frozen/U-39.md` | frozen (fails to compile until `PaneStore`, `PaneStoreRegistry`, `DisplayLinkScheduler` land) |
+| U-72 | `mac/u72-sign-dmg` | `docs/mac/frozen/U-72.md` | frozen (fails until `mac/build/sign.sh` and `mac/build/make-dmg.sh` land) |
 
 Hash files present in `macapp` when this section was written (2026-12-18 listing of `docs/mac/frozen/`): U-01, U-02, U-04, U-05, U-06, U-10, U-11, U-12, U-13, U-19, U-20, U-91, U-97, U-99; U-08 and U-98 have their own files per the rows above. Rows other than U-05 are the `origin/macapp` rows unchanged; where they say "open" or "no hash file yet" the later orchestrator report is that U-02 (#23), U-05 (#32) and U-99 (#33) are merged (STATUS).
 
@@ -134,4 +135,3 @@ Hash files present in `macapp` when this section was written (2026-12-18 listing
 | 2026-12-21 | U-24 | `mac/SentinelCore/Tests/SentinelCoreTests/SupervisorMutationTests.swift` | (new file) | `7bab89a505c5c7cd7d9e98cb2b015aef8dad90a6cec6de61ef156094d5f41861` | U-24 mutation survivors M7 (security failure window expiry), M8 (didWake while restarting omits scheduleHealthProbe), M10 (stop sets .stopped), M13 (tempDir `/` or `""` fallback to `/tmp/sentinel-eye-bin/`), M14 (wildcard lanBindAddress excluded from `--bind`) | test-author on mutation report |
 | 2026-12-21 | U-28 | `mac/SentinelEyeTests/DesignSystemTests.swift` | `c579a843ead06c77c517378c18b0b03fd4603a9956b9bed2870f98ea735da175` | `ff30d3bfc9b90f974861c0fdc7772e9699c16a04d742ca2359db1fdb47843c22` | Qualify SentinelEye.AccessibilitySettings to resolve ambiguity with Accessibility.framework AXFoundation.h | different test-author on macOS 27.3 SDK collision |
 | 2026-12-21 | U-28 | `mac/SentinelCore/Tests/SentinelCoreTests/DesignSystemMutationTests.swift` | (new file) | `22bd21b2e42c92f1c99800fac754f34d1e45c601939b19ac786949fbed33ec23` | Companion mutation-survivor tests killing DT-07, DT-08, DT-10, MP-07, MP-08 | test-author on mutation report |
->>>>>>> origin/macapp
