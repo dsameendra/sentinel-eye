@@ -350,6 +350,14 @@ when a native instance is running. Only one of the two can run at a time, since 
 - **go2rtc** is downloaded at a pinned version and checked against pinned SHA-256 hashes, by `run.sh` and the
   Dockerfile alike; bump the version and the hashes together.
 
+### go2rtc stream sources
+
+With Stream Encryption off, the HD stream converted to H.264 (`<channel>_main_h264`) is made from go2rtc's own HD
+stream (`ffmpeg:<channel>_main#video=h264`), not from a second connection to the recorder. The recorder password is
+therefore not on ffmpeg's command line (where `ps` shows it to other users of the machine), and the recorder serves
+one HD session instead of two. The generated `data/go2rtc.yaml` still holds the password and stays owner-only.
+The macOS app does the same with its internal stream names.
+
 ### Configure
 
 The first time you start it, Sentinel Eye seeds `data/settings.json` from a `.env` file in the project root,
@@ -667,8 +675,6 @@ and derives the go2rtc credentials from it. It is never logged. An empty value (
 With the secret set, `app/go2rtc.py` wraps an `exec:` path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes, because go2rtc splits the source on whitespace and the app's data dir is under `Application Support`. A path containing `"`, a newline, `#`, `{` or `}`, or that is not valid UTF-8, cannot be passed (go2rtc cuts sources at `#` and `{output}` is its template): that channel's streams are left out and nothing logs the path. With the secret unset the strings are unchanged.
 With the secret set, `app/go2rtc.py` also moves go2rtc's API to a fresh owner-only (`0700`) Unix socket (refusing paths over 103 bytes without logging them) with derived credentials, `local_auth: true`, and `allow_paths: ["/api/streams", "/api/ws"]`; picks a random loopback RTSP port outside the reserved port list (killing and respawning up to 5 times if `lsof` shows another PID owning it); spawns go2rtc with `umask 0077`; restricts WebRTC candidates and filters to loopback unless `SENTINEL_WEBRTC_BIND` is an RFC 1918 IPv4 address present on a local interface; and replaces public stream and preload names with 32-character lowercase hex HMAC-SHA256 names (`appsecret.internal_stream_name`, shared vectors `tools/vectors/go2rtc_streams.json`). With the secret unset, config rendering and spawning are unchanged.
 With the secret set, backend calls to go2rtc (`Go2rtc._get`, `Go2rtc.status`, and the `/ws` proxy in `app/server.py`) dial that Unix socket with HTTP Basic auth (`sentinel:<derived>`), translate internal stream names back to public names before returning status (dropping unknown internal names), and filter client-to-go2rtc `/ws` signalling: strict JSON shape validation (duplicate keys in any case, extra keys, non-string fields, or invalid JSON close with `1008`), binary and disallowed message types are dropped (logged at most once per connection without payload), only `mse` is allowed when LAN access is off, and when LAN access is on `webrtc/offer` strips all `a=candidate:` lines while `webrtc/candidate` allows only UDP `typ host` candidates for the connected peer IP or a `.local` mDNS hostname. With the secret unset, TCP calls and `/ws` forwarding are unchanged.
-
-With the secret set, the unencrypted `_main_h264` transcode source in `app/go2rtc.py` chains from the internal main stream (`ffmpeg:<internal_main>#video=h264<hw>`) instead of passing the recorder's RTSP URL and credentials to ffmpeg's argv (encrypted `exec:` sources are unchanged). With the secret unset, `_main_h264` uses the direct RTSP URL as before.
 
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
 
