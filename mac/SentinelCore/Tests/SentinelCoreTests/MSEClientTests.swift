@@ -347,7 +347,7 @@ struct MSEClientTests {
 
         let client = MSEClient(
             connection: conn,
-            config: MSEClientConfig(streamName: "t1_sub", stallTimeout: .milliseconds(80)),
+            config: MSEClientConfig(streamName: "t1_sub", stallTimeout: .milliseconds(80), startupTimeout: .milliseconds(80)),
             opener: { c, _, _ in
                 _ = try await c.verifyForRequest(purpose: .ws)
                 let idx = await attemptBox.count
