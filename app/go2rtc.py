@@ -430,9 +430,22 @@ class Go2rtc:
             kw["umask"] = umask
         return subprocess.Popen([str(BIN), "-config", str(CONFIG)], **kw)
 
+    def _warn_unquotable_paths(self):
+        """Says once per spawn that H-4 refused an exec path: desired_streams drops those streams silently (status()
+        calls it on every poll), which would leave encrypted live view empty with no clue. No path is printed."""
+        if not self.get_settings().connection.encrypted:
+            return
+        try:
+            for path in (sys.executable, RELAY, SETTINGS_FILE):
+                _exec_arg(path)
+        except ValueError:
+            print("go2rtc: encrypted live view is off: an install or data path has a character go2rtc cannot take "
+                  '(" # { } or a line break)', file=sys.stderr, flush=True)
+
     def _spawn(self):
         global _active_socket_path, _active_rtsp_port
         DATA.mkdir(exist_ok=True)
+        self._warn_unquotable_paths()
         if not appsecret.enabled():
             CONFIG.write_text(render_config(self.get_settings()))
             CONFIG.chmod(0o600)   # contains the recorder password when encryption is off

@@ -361,8 +361,8 @@ The macOS app does the same with its internal stream names.
 With Stream Encryption on, go2rtc starts the decrypting relay from a command string. Paths in it (Python,
 `app/hikrelay.py`, the settings file) that contain spaces are quoted, so an install or data folder with spaces in its
 name works. A path containing `"`, a line break, `#`, `{` or `}`, or one that is not valid UTF-8, cannot be passed to
-go2rtc: the encrypted channels then have no streams, and nothing is logged about it. Move the install or data folder
-if live view is empty and its path has one of these characters.
+go2rtc: the encrypted channels then have no streams, and the server log (`./run.sh logs`) says
+`encrypted live view is off` each time go2rtc starts, without naming the path. Move the install or data folder.
 
 ### Configure
 

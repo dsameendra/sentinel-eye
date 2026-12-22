@@ -857,7 +857,7 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 
 For an unencrypted recorder, `go2rtc.source_for` builds each `_main_h264` transcode source from go2rtc's own main stream (`ffmpeg:<channel_id>_main#video=h264<hw>`; with the app secret, the internal stream name), never from the recorder URL. go2rtc starts ffmpeg with that string on its command line, so the recorder password is not in `ps`, and `_main` and `_main_h264` share one recorder session (`docs/mac/SPEC.md` SEC-d). Encrypted `exec:` sources do not carry credentials and are not chained.
 
-go2rtc splits an `exec:` source on whitespace, so `app/go2rtc.py` wraps a path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes; space-free strings are unchanged. A path containing `"`, a newline, `#`, `{` or `}`, or that is not valid UTF-8, cannot be passed (go2rtc cuts sources at `#` and `{output}` is its template): the encrypted channels' streams are left out and nothing logs the path (`docs/mac/SPEC.md` H-4, AC-004).
+go2rtc splits an `exec:` source on whitespace, so `app/go2rtc.py` wraps a path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes; space-free strings are unchanged. A path containing `"`, a newline, `#`, `{` or `}`, or that is not valid UTF-8, cannot be passed (go2rtc cuts sources at `#` and `{output}` is its template): the encrypted channels' streams are left out, and each go2rtc start prints one line saying encrypted live view is off, without the path (`docs/mac/SPEC.md` H-4, AC-004).
 
 ## App secret (macOS app)
 
