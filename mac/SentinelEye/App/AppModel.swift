@@ -143,6 +143,8 @@ final class AppModel {
             perform(effect)
         }
         if screen != .forcedTwoFactor { twoFactor = nil }
+        let isShellOpen = if case .shell = screen { true } else { false }
+        if context.isShellOpen != isShellOpen { context.isShellOpen = isShellOpen }
     }
 
     private func perform(_ effect: LaunchEffect) {
@@ -343,7 +345,7 @@ final class AppModel {
             return // Held by something we can't bring forward; the S1 card explains it.
         }
         other.activate()
-        DispatchQueue.main.async { NSApp.terminate(nil) }
+        AppDelegate.terminateFromRunLoop()
     }
 
     // MARK: - Connection and session

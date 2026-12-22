@@ -120,11 +120,13 @@ final class Supervisor: ObservableObject {
 
         let effects = machine.stop(now: now())
         state = machine.state
-        launcher.closeStdinPipe()
+        // Signal first: the guardian logs whichever it notices first as the reason it stopped, and a closed pipe
+        // means "the app died".
         apply(effects.filter {
             if case .scheduleKillEscalation = $0 { return false }
             return true
         })
+        launcher.closeStdinPipe()
 
         guard let pgid = activePGID, pgid > 0 else {
             completion()

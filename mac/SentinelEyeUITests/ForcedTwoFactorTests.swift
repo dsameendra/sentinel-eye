@@ -8,6 +8,12 @@ final class ForcedTwoFactorTests: StubBackedTestCase {
         assertShows("forced2fa.secret")
         assertCannotBeDismissed(showing: "forced2fa.secret")
 
+        // The Settings window is a second way in; it must not show settings either.
+        app.typeKey(",", modifierFlags: .command)
+        assertShows("settings.signedOut")
+        assertAbsent("screen.settings")
+        app.windows.containing(.any, identifier: "settings.signedOut").firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+
         element("forced2fa.continueToVerify").click()
         assertShows("forced2fa.codeField")
         assertCannotBeDismissed(showing: "forced2fa.codeField")

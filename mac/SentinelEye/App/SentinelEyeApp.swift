@@ -9,8 +9,19 @@ struct SentinelEyeApp: App {
             RootView(model: appDelegate.model)
         }
         .commands {
-            // One router drives one window; a second window would mirror it.
-            CommandGroup(replacing: .newItem) {}
+            SentinelCommands()
         }
+
+        Settings {
+            SettingsRoot(context: appDelegate.model.context)
+        }
+
+        Window("Keyboard Shortcuts", id: AppWindowID.shortcuts) {
+            KeyboardShortcutsView()
+                .preferredColorScheme(.dark)
+        }
+        .commandsRemoved() // It is opened from the Help menu, not listed under Window as well.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }

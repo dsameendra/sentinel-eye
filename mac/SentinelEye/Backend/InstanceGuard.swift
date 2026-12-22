@@ -648,6 +648,10 @@ private enum LoopbackHTTPProbe {
                         }
                         receiveLoop(connection: connection, state: state)
                     })
+                case .waiting(.posix(.ECONNREFUSED)):
+                    // Nobody listens there. Network.framework would wait for that to change, which would add the
+                    // full timeout for each port and address family to every launch.
+                    state.finish(nil)
                 case .failed, .cancelled:
                     state.finishWithBufferedOrNil()
                 default:

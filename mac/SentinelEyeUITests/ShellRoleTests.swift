@@ -28,6 +28,17 @@ final class ShellRoleTests: StubBackedTestCase {
         XCTAssertTrue(text(of: "screen.settings.detail").contains("security"))
     }
 
+    func testSettingsAndShortcutsHaveTheirOwnWindows() throws {
+        try launch("admin")
+        assertShows("screen.live")
+        XCTAssertEqual(app.windows.count, 1)
+        app.typeKey(",", modifierFlags: .command)
+        assertShows("screen.settings", timeout: 5)
+        app.menuBars.menuBarItems["Help"].click()
+        app.menuItems["Keyboard Shortcuts"].click()
+        assertShows("screen.shortcuts", timeout: 5)
+    }
+
     func testPairedDeviceCanOnlyWatchLiveAndSignItselfOut() throws {
         try launch("device-viewer")
         assertLiveOnlyShell()

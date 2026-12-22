@@ -51,10 +51,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 self?.model.log("SIGTERM -> terminate")
                 self?.mayDiscardChanges = true
-                NSApp.terminate(nil)
+                Self.terminateFromRunLoop()
             }
         }
         source.resume()
         sigtermSource = source
+    }
+
+    /// `terminate` waits in a nested run loop until the engine has stopped. Started from a main-queue block it would
+    /// block that queue, which is also what delivers the "stopped" reply, and the app would never exit.
+    static func terminateFromRunLoop() {
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
     }
 }

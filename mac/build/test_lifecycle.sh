@@ -92,7 +92,8 @@ JSON
 }
 
 healthy() {
-  [ "$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://127.0.0.1:$PORT/api/status")" = 200 ]
+  # Not just HTTP 200: the backend answers before go2rtc is up, and the scenarios look for go2rtc's process.
+  curl -s -m 2 "http://127.0.0.1:$PORT/api/status" | grep -q '"go2rtc": *true'
 }
 
 wait_healthy() {

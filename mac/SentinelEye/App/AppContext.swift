@@ -10,6 +10,8 @@ import SentinelCore
 public final class AppContext {
     public let session: SessionStore
     public let router: Router
+    /// False during launch, sign-in and two-factor setup. Windows other than the main one must check it.
+    public internal(set) var isShellOpen = false
     @ObservationIgnored public private(set) lazy var loginItem = LoginItemController(service: SMAppServiceLoginItemService())
 
     /// Makes a further verified connection to the current backend, for a WebSocket; nil while the engine is down.
