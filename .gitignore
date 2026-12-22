@@ -65,3 +65,6 @@ mac/SentinelCore/.build/
 # XcodeGen output for the macOS app
 mac/SentinelEye.xcodeproj/
 mac/SentinelEye/Resources/Info.plist
+
+# DerivedData of mac/build/gate.sh and ui_tests.sh
+.dd/

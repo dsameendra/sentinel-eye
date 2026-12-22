@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Runs the checks a macOS unit must pass and prints one PASS/FAIL line per step.
 #
-# Usage: bash mac/build/gate.sh <label> [frozen py swift app it ...]     (default: all five)
+# Usage: bash mac/build/gate.sh <label> [frozen py swift app it release ...]     (default: all but release)
 #   frozen  checksums in docs/mac/frozen/        py   compile, node --check and tools/test_*.py
 #   swift   SentinelCore package tests           app  lint scripts, app build and SentinelEyeTests
 #   it      tools/mac_it_*.py
+#   release Release build without any SENTINEL_EYE_DEV* developer override in its binary (AC-814)
 #
 # Environment overrides:
 #   GATE_LOGS         log directory (default: $TMPDIR/sentinel-gate)
@@ -12,7 +13,7 @@
 set -u
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-[ $# -ge 1 ] || { sed -n '2,12p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,13p' "$0" >&2; exit 2; }
 LABEL="$1"
 shift
 STEPS="${*:-frozen py swift app it}"
@@ -91,9 +92,22 @@ run_it() {
   each_script tools/mac_it_*.py
 }
 
+run_release() {
+  local binary="$REPO/.dd/Build/Products/Release/SentinelEye.app/Contents/MacOS/SentinelEye" found
+  rm -f "$binary"
+  xcodegen generate --spec mac/project.yml &&
+    xcodebuild build -project mac/SentinelEye.xcodeproj -scheme SentinelEye -configuration Release \
+      -destination 'platform=macOS,arch=arm64' -derivedDataPath "$REPO/.dd" \
+      CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO || return 1
+  found="$(strings - "$binary")" && [ -n "$found" ] || { echo "FAILED: no strings read from $binary"; return 1; }
+  case "$found" in
+    *SENTINEL_EYE_DEV*) echo "FAILED: the Release binary reads a SENTINEL_EYE_DEV variable"; return 1 ;;
+  esac
+}
+
 for name in $STEPS; do
   case "$name" in
-    frozen | py | swift | app | it) step "$name" ;;
+    frozen | py | swift | app | it | release) step "$name" ;;
     *) echo "gate: unknown step $name" >&2; exit 2 ;;
   esac
 done

@@ -5,7 +5,7 @@ App composition root (AC-020, AC-028, AC-103, AC-104, AC-107..AC-109, AC-202, AC
 - `LaunchSupportTests`: bundle layout, log tail without secrets, listener identity, two-factor sign-in body, Debug target.
 - `ListenerLookupLiveTests`: the real `lsof` lookup against a real listener.
 - `AppSessionWiringTests`: 401, 403 `2fa_required`, 4401, stale answers, challenge, engine respawn, failed hello.
-- `SentinelEyeUITests`: sign-in, shell per role, forced two-factor. Run with `bash mac/build/ui_tests.sh`.
+- `SentinelEyeUITests`: sign-in, shell per role, forced two-factor, an app without its backend. Run with `bash mac/build/ui_tests.sh`.
 - `test_go2rtc_lsof.py`: the backend finds `lsof` with only the bundle's `bin/` on PATH.
 
 ```
@@ -18,4 +18,5 @@ ce74f1f82de616e84083667c656bdb861bbe824d13c0abb83073977c4529c91a  mac/SentinelEy
 823b25bbdbe1d605bad2598e96b5a7761582d9658960469a7ea42584a465d127  mac/SentinelEyeUITests/ShellRoleTests.swift
 470060394272f646931a59f466ccc9ea842c08fbc1073cf6d24d5498ffb80c86  mac/SentinelEyeUITests/ForcedTwoFactorTests.swift
 f795ca577a34277e87d837f8fcf40ea3c42f2d3933ecc5491935c3ed4e49ed98  tools/test_go2rtc_lsof.py
+65f719bdd1c60277466740520faa65f4da5dd5a29755ed3e5b5cc34445d5a14a  mac/SentinelEyeUITests/MissingBackendTests.swift
 ```
