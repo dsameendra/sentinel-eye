@@ -78,9 +78,13 @@ run_swift() {
 }
 
 run_app() {
+  # macOS runs one copy of the app per bundle identifier, so gates in two worktrees would block each other.
+  local bundle_id
+  bundle_id="com.sentineleye.app.gate.$(printf '%s' "$LABEL" | tr -c 'A-Za-z0-9' '-')"
   bash mac/build/check_no_web.sh && bash mac/build/check_app_sockets.sh && xcodegen generate --spec mac/project.yml &&
     xcodebuild test -project mac/SentinelEye.xcodeproj -scheme SentinelEye -destination 'platform=macOS,arch=arm64' \
-      -derivedDataPath "$REPO/.dd" -only-testing:SentinelEyeTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+      -derivedDataPath "$REPO/.dd" -only-testing:SentinelEyeTests SENTINEL_BUNDLE_ID="$bundle_id" \
+      CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
 }
 
 run_it() {
