@@ -236,8 +236,14 @@ enum HTTPWireParser {
             lowerHeaders[lowerKey] = value
         }
 
+        // After a 101 the bytes are no longer HTTP: hand back whatever arrived with the head so a WebSocket
+        // reader does not lose the first frame.
+        if status == 101 {
+            return LoopbackHTTPResponse(status: status, headers: headers, body: body)
+        }
+
         // Responses with no message body.
-        if status == 101 || status == 204 || status == 304 || (100..<200).contains(status) {
+        if status == 204 || status == 304 || (100..<200).contains(status) {
             return LoopbackHTTPResponse(status: status, headers: headers, body: Data())
         }
 

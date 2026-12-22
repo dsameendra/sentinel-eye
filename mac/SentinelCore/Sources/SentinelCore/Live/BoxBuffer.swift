@@ -53,14 +53,7 @@ public struct BoxBuffer: Sendable {
     }
 
     public mutating func push(_ chunk: Data) throws -> [RawBox] {
-        if !chunk.isEmpty {
-            let (newCount, overflow) = buffer.count.addingReportingOverflow(chunk.count)
-            guard !overflow else {
-                throw FMP4DemuxError.bufferOverflow(Int.max)
-            }
-            _ = newCount
-            buffer.append(chunk)
-        }
+        buffer.append(chunk)
 
         var emitted: [RawBox] = []
         let base = buffer.startIndex
@@ -69,8 +62,6 @@ public struct BoxBuffer: Sendable {
 
         while cursor < totalBuffered {
             let remaining = totalBuffered - cursor
-            guard remaining >= 8 else { break }
-
             let header = try parseHeader(in: buffer, offset: base + cursor, available: remaining)
             guard let header else { break }
             guard remaining >= header.totalSize else { break }
@@ -79,8 +70,6 @@ public struct BoxBuffer: Sendable {
 
             if header.type == "moof" {
                 let afterMoof = totalBuffered - boxEnd
-                guard afterMoof >= 8 else { break }
-
                 let nextHeader = try parseHeader(in: buffer, offset: base + boxEnd, available: afterMoof)
                 guard let nextHeader else { break }
                 guard nextHeader.type == "mdat" else {
@@ -118,11 +107,7 @@ public struct BoxBuffer: Sendable {
         }
 
         if cursor > 0 {
-            if cursor == totalBuffered {
-                buffer.removeAll(keepingCapacity: true)
-            } else {
-                buffer = Data(buffer[(base + cursor)..<(base + totalBuffered)])
-            }
+            buffer = Data(buffer.dropFirst(cursor))
         }
 
         if buffer.count > maxBufferedBytes {

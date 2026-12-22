@@ -142,6 +142,8 @@ public struct FMP4Demuxer: Sendable {
             case "moov":
                 pendingMoof = nil
                 let cfg = try Self.parseMoov(box.payload)
+                // A changed format rebuilds the decoder, which must start on a keyframe again.
+                if cfg != currentConfig { hasSeenKeyframe = false }
                 currentConfig = cfg
                 events.append(.config(cfg))
             case "moof":
@@ -438,6 +440,8 @@ public struct FMP4Demuxer: Sendable {
         let moofChildren = try childBoxes(of: moof.payload)
         let mdatPayload = mdat.payload
         let mdatBase = mdatPayload.startIndex
+        // Outside the loops: a run without data_offset continues where the previous run ended.
+        var mdatOffset = 0
 
         for child in moofChildren where child.type == "traf" {
             let trafChildren = try childBoxes(of: child.payload)
@@ -471,7 +475,6 @@ public struct FMP4Demuxer: Sendable {
                 let sampleCount = BoxBuffer.readUInt32BE(p, at: base + 4)
                 var cursor = 8
 
-                var mdatOffset = 0
                 if (flags & 0x000001) != 0 {
                     guard p.count - cursor >= 4 else {
                         throw FMP4DemuxError.malformedBox("trun missing data_offset")
@@ -541,6 +544,10 @@ public struct FMP4Demuxer: Sendable {
                         ctsOffset = 0
                     }
 
+                    // An empty sample is never real, and would let sample_count alone size the output.
+                    guard size > 0 else {
+                        throw FMP4DemuxError.malformedBox("empty sample")
+                    }
                     let remainingBytes = mdatPayload.count - mdatOffset
                     guard UInt64(size) <= UInt64(remainingBytes) else {
                         throw FMP4DemuxError.malformedBox("sample payload exceeds mdat bounds")
@@ -591,11 +598,9 @@ public struct FMP4Demuxer: Sendable {
         let flags = readUInt24BE(payload, at: base + 1)
         var cursor = 8
 
+        // An absolute base offset cannot be mapped into a socket stream; go2rtc uses default-base-is-moof.
         if (flags & 0x000001) != 0 {
-            guard payload.count - cursor >= 8 else {
-                throw FMP4DemuxError.malformedBox("tfhd missing base_data_offset")
-            }
-            cursor += 8
+            throw FMP4DemuxError.malformedBox("tfhd base_data_offset is not supported")
         }
         if (flags & 0x000002) != 0 {
             guard payload.count - cursor >= 4 else {

@@ -69,7 +69,6 @@ change logged here.
 | U-17 | `mac/u17-chained-source` | `docs/mac/frozen/U-17.md` | frozen (failing tests 46/75; `mac_it_argv.py` 13/13; implementer next) |
 | U-18 | `mac/u18-go2rtc-integration` | `docs/mac/frozen/U-18.md` | frozen (`mac_it_go2rtc_auth.py` 39/39, `mac_it_go2rtc_stun.py` 7/7, `listeners.json` updated with `lan_off_secret`) |
 | U-27 | `mac/u27-session-signin` | `docs/mac/frozen/U-27.md` | frozen (`SessionTests.swift` + `SessionMutationTests.swift`) |
-| U-31 | `mac/u31-live-mse` | `docs/mac/frozen/U-31.md` | frozen (Swift tests fail to compile until `BoxBuffer`, `FMP4Demuxer`, `MSEClient` land; `mac_it_live_mse.py` 10/10 passed) |
 
 Hash files present in `macapp` when this section was written (2026-12-18 listing of `docs/mac/frozen/`): U-01, U-02, U-04, U-05, U-06, U-10, U-11, U-12, U-13, U-19, U-20, U-91, U-97, U-99; U-08 and U-98 have their own files per the rows above. Rows other than U-05 are the `origin/macapp` rows unchanged; where they say "open" or "no hash file yet" the later orchestrator report is that U-02 (#23), U-05 (#32) and U-99 (#33) are merged (STATUS).
 

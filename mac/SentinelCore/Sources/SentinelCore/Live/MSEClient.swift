@@ -1,6 +1,6 @@
-import CryptoKit
 import Foundation
 import Security
+import Synchronization
 
 /// Wire-level WebSocket frame delivered by an ``MSEWebSocketSession``.
 public enum MSEWireMessage: Equatable, Sendable {
@@ -49,19 +49,27 @@ public struct MSEClientConfig: Equatable, Sendable {
     public let cookie: String?
     public let stallTimeout: Duration
     public let maximumMessageSize: Int
+    /// The backend closes with 1000 when go2rtc drops the stream (a restart, a settings save), so a live
+    /// tile sets this. Off, a 1000 ends the event stream.
+    public let reconnectOnNormalClose: Bool
 
     public init(
         streamName: String,
         cookie: String? = nil,
         stallTimeout: Duration = MSEClient.defaultStallTimeout,
-        maximumMessageSize: Int = MSEClient.defaultMaximumMessageSize
+        maximumMessageSize: Int = MSEClient.defaultMaximumMessageSize,
+        reconnectOnNormalClose: Bool = false
     ) {
         self.streamName = streamName
         self.cookie = cookie
         self.stallTimeout = stallTimeout
         self.maximumMessageSize = maximumMessageSize
+        self.reconnectOnNormalClose = reconnectOnNormalClose
     }
 }
+
+/// The verified listener refused the upgrade (HTTP 403): the backend's 1008 cases, sent before accept (W-005).
+private struct MSEUpgradeRefused: Error {}
 
 /// fMP4/MSE live WebSocket client speaking go2rtc's MSE protocol over ``VerifiedConnection``.
 public final class MSEClient: Sendable {
@@ -75,37 +83,9 @@ public final class MSEClient: Sendable {
     private let config: MSEClientConfig
     private let opener: MSEWebSocketOpener
     private let sleeper: @Sendable (Duration) async throws -> Void
-    private let state = CancelState()
-
-    private actor CancelState {
-        private var cancelled = false
-        private var task: Task<Void, Never>?
-        private var activeSession: (any MSEWebSocketSession)?
-
-        func isCancelled() -> Bool { cancelled }
-
-        func setTask(_ newTask: Task<Void, Never>) {
-            if cancelled {
-                newTask.cancel()
-            } else {
-                task = newTask
-            }
-        }
-
-        func setSession(_ session: (any MSEWebSocketSession)?) {
-            activeSession = session
-        }
-
-        func cancel() async {
-            cancelled = true
-            task?.cancel()
-            task = nil
-            if let session = activeSession {
-                activeSession = nil
-                await session.close()
-            }
-        }
-    }
+    /// The task behind the live ``events()`` stream. A lock, not an actor, so that `cancel()` has taken
+    /// effect when it returns and a following `events()` call is not cancelled by it.
+    private let runner = Mutex<Task<Void, Never>?>(nil)
 
     public init(
         connection: VerifiedConnection,
@@ -172,209 +152,128 @@ public final class MSEClient: Sendable {
         return "/ws?src=\(encoded)"
     }
 
+    /// Ends the current event stream and closes its socket.
     public func cancel() {
-        Task {
-            await state.cancel()
+        runner.withLock { task in
+            task?.cancel()
+            task = nil
         }
     }
 
+    /// Connects, and keeps reconnecting with a fresh hello after a stall, a dropped socket or a close other
+    /// than 1000. Only `.failed` (the listener did not prove itself) and, without
+    /// `reconnectOnNormalClose`, a 1000 end the stream. One stream at a time: a second call ends the first.
     public func events() -> AsyncStream<MSEClientEvent> {
         AsyncStream { continuation in
-            let runner = Task { [weak self] in
-                guard let self else {
-                    continuation.finish()
-                    return
-                }
-                await self.runLoop(continuation: continuation)
+            let task = Task { [weak self] in
+                await self?.run(continuation)
                 continuation.finish()
             }
-            Task {
-                await self.state.setTask(runner)
+            runner.withLock { current in
+                current?.cancel()
+                current = task
             }
-            continuation.onTermination = { [weak self] _ in
-                runner.cancel()
-                guard let self else { return }
-                Task {
-                    await self.state.cancel()
-                }
-            }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 
-    private func isStopped() async -> Bool {
-        if Task.isCancelled { return true }
-        return await state.isCancelled()
-    }
-
-    private func runLoop(continuation: AsyncStream<MSEClientEvent>.Continuation) async {
+    private func run(_ out: AsyncStream<MSEClientEvent>.Continuation) async {
         var attempt = 0
-        let path = streamPath()
-
-        while !(await isStopped()) {
-            let session: any MSEWebSocketSession
+        while !Task.isCancelled {
             do {
-                session = try await opener(connection, path, config.cookie)
-            } catch let err as VerifiedConnectionError {
-                if case .unverified = err {
-                    continuation.yield(.failed(err.description))
+                let session = try await opener(connection, streamPath(), config.cookie)
+                let again = await serve(session, attempt: &attempt, out: out)
+                await session.close()
+                guard again else { return }
+            } catch is MSEUpgradeRefused {
+                out.yield(.closed(code: 1008, action: .protocolError))
+            } catch let error as VerifiedConnectionError {
+                switch error {
+                case .unverified, .invalidRequest:
+                    // Never retried with credentials on this listener (AC-029).
+                    if !Task.isCancelled { out.yield(.failed(error.description)) }
                     return
+                case .connectionClosed, .timeout:
+                    break
                 }
-                guard await handleReconnect(attempt: &attempt, continuation: continuation) else {
-                    return
-                }
-                continue
-            } catch is CancellationError {
-                return
             } catch {
-                continuation.yield(.failed(error.localizedDescription))
-                return
+                // A transport error after a good hello: the next attempt proves the listener again.
             }
 
-            await state.setSession(session)
-
+            if Task.isCancelled { return }
+            let delay = Self.backoffDelay(attempt: attempt)
+            out.yield(.reconnecting(attempt: attempt, delay: delay))
+            attempt += 1
             do {
-                try await session.sendText(Self.initialMessage)
-            } catch is CancellationError {
-                await session.close()
-                await state.setSession(nil)
-                return
+                try await sleeper(delay)
             } catch {
-                await session.close()
-                await state.setSession(nil)
-                guard await handleReconnect(attempt: &attempt, continuation: continuation) else {
-                    return
-                }
-                continue
-            }
-
-            var shouldReconnect = false
-            var stalled = false
-
-            while !(await isStopped()) {
-                let messageResult = await receiveWithStallTimeout(from: session, timeout: config.stallTimeout)
-                switch messageResult {
-                case .cancelled:
-                    await session.close()
-                    await state.setSession(nil)
-                    return
-                case .timedOut:
-                    stalled = true
-                    shouldReconnect = true
-                    break
-                case let .failure(error):
-                    if error is CancellationError {
-                        await session.close()
-                        await state.setSession(nil)
-                        return
-                    }
-                    shouldReconnect = true
-                    break
-                case let .message(message):
-                    switch message {
-                    case let .text(text):
-                        attempt = 0
-                        if let parsed = Self.parseServerText(text) {
-                            continuation.yield(parsed)
-                        }
-                    case let .binary(data):
-                        guard data.count <= config.maximumMessageSize else {
-                            await session.close()
-                            await state.setSession(nil)
-                            continuation.yield(.closed(code: 1009, action: .protocolError))
-                            return
-                        }
-                        attempt = 0
-                        continuation.yield(.fragment(data))
-                    case let .closed(code, _):
-                        let action = Self.classifyClose(code: code)
-                        continuation.yield(.closed(code: code, action: action))
-                        if action == .reconnect {
-                            shouldReconnect = true
-                        } else {
-                            await session.close()
-                            await state.setSession(nil)
-                            return
-                        }
-                    }
-                }
-
-                if shouldReconnect {
-                    break
-                }
-            }
-
-            await session.close()
-            await state.setSession(nil)
-
-            if await isStopped() {
-                return
-            }
-
-            if stalled {
-                continuation.yield(.stalled)
-            }
-
-            guard shouldReconnect else {
-                return
-            }
-
-            guard await handleReconnect(attempt: &attempt, continuation: continuation) else {
                 return
             }
         }
     }
 
-    private func handleReconnect(
+    /// Runs one open socket until it ends. Returns true when it should be reopened.
+    private func serve(
+        _ session: any MSEWebSocketSession,
         attempt: inout Int,
-        continuation: AsyncStream<MSEClientEvent>.Continuation
+        out: AsyncStream<MSEClientEvent>.Continuation
     ) async -> Bool {
-        if await isStopped() {
-            return false
-        }
-        let delay = Self.backoffDelay(attempt: attempt)
-        continuation.yield(.reconnecting(attempt: attempt, delay: delay))
-        attempt += 1
         do {
-            try await sleeper(delay)
+            try await session.sendText(Self.initialMessage)
         } catch {
-            return false
+            return !Task.isCancelled
         }
-        return !(await isStopped())
+
+        // AC-301: stalled means no *binary* data for `stallTimeout`; text does not postpone it.
+        let clock = ContinuousClock()
+        var deadline = clock.now + config.stallTimeout
+
+        while !Task.isCancelled {
+            let message: MSEWireMessage?
+            do {
+                message = try await Self.receive(from: session, until: deadline)
+            } catch {
+                return !Task.isCancelled
+            }
+            guard let message else {
+                out.yield(.stalled)
+                return true
+            }
+            switch message {
+            case let .text(text):
+                if let event = Self.parseServerText(text) {
+                    out.yield(event)
+                }
+            case let .binary(data):
+                guard data.count <= config.maximumMessageSize else {
+                    out.yield(.closed(code: 1009, action: .protocolError))
+                    return true
+                }
+                attempt = 0
+                deadline = clock.now + config.stallTimeout
+                out.yield(.fragment(data))
+            case let .closed(code, _):
+                let action = Self.classifyClose(code: code)
+                out.yield(.closed(code: code, action: action))
+                return action != .stopped || config.reconnectOnNormalClose
+            }
+        }
+        return false
     }
 
-    private enum ReceiveOutcome: Sendable {
-        case message(MSEWireMessage)
-        case timedOut
-        case cancelled
-        case failure(Error)
-    }
-
-    private func receiveWithStallTimeout(
+    /// The next message, or nil when `deadline` passes first.
+    private static func receive(
         from session: any MSEWebSocketSession,
-        timeout: Duration
-    ) async -> ReceiveOutcome {
-        await withTaskGroup(of: ReceiveOutcome.self) { group in
+        until deadline: ContinuousClock.Instant
+    ) async throws -> MSEWireMessage? {
+        try await withThrowingTaskGroup(of: MSEWireMessage?.self) { group in
+            group.addTask { try await session.receive() }
             group.addTask {
-                do {
-                    return .message(try await session.receive())
-                } catch is CancellationError {
-                    return .cancelled
-                } catch {
-                    return .failure(error)
-                }
+                try await Task.sleep(until: deadline, clock: .continuous)
+                return nil
             }
-            group.addTask {
-                do {
-                    try await Task.sleep(for: timeout)
-                    return .timedOut
-                } catch {
-                    return .cancelled
-                }
-            }
-
-            let first = await group.next() ?? .cancelled
-            group.cancelAll()
-            return first
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
         }
     }
 }
@@ -382,18 +281,20 @@ public final class MSEClient: Sendable {
 // MARK: - Production RFC 6455 WebSocket session over VerifiedConnection / LoopbackTransport
 
 private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
-    private static let wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    /// Bounds hello plus upgrade, so a listener that never answers the upgrade cannot hang a tile.
+    private static let openTimeout: Duration = .seconds(5)
 
     private let transport: any LoopbackTransport
     private let maximumMessageSize: Int
-    private var readBuffer = Data()
+    private var readBuffer: Data
     private var closed = false
     private var fragmentedOpcode: UInt8?
     private var fragmentedPayload = Data()
 
-    private init(transport: any LoopbackTransport, maximumMessageSize: Int) {
+    private init(transport: any LoopbackTransport, maximumMessageSize: Int, initial: Data) {
         self.transport = transport
         self.maximumMessageSize = maximumMessageSize
+        self.readBuffer = initial
     }
 
     static func open(
@@ -402,51 +303,38 @@ private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
         cookie: String?,
         maximumMessageSize: Int
     ) async throws -> LoopbackMSEWebSocketSession {
-        try LoopbackHTTP.validateNoControlChars(connection.host, field: "host")
-        try LoopbackHTTP.validateRequestTarget(path)
-        if let cookie {
-            try LoopbackHTTP.validateNoControlChars(cookie, field: "cookie")
+        let socket = LoopbackWebSocket(connection: connection)
+        let upgraded = try await withThrowingTaskGroup(of: LoopbackWebSocket.Upgrade.self) { group in
+            group.addTask { try await socket.upgrade(path: path, cookie: cookie) }
+            group.addTask {
+                try await Task.sleep(for: openTimeout)
+                throw VerifiedConnectionError.timeout
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw VerifiedConnectionError.connectionClosed
+            }
+            return first
         }
-
-        let transport = try await connection.verifyIndependentWebSocketTransport()
-
-        var keyBytes = [UInt8](repeating: 0, count: 16)
-        let status = SecRandomCopyBytes(kSecRandomDefault, keyBytes.count, &keyBytes)
-        precondition(status == errSecSuccess, "SecRandomCopyBytes failed with status \(status)")
-        let wsKey = Data(keyBytes).base64EncodedString()
-
-        let hostHeader = VerifiedConnection.hostHeaderValue(host: connection.host, port: connection.port)
-        var lines = [
-            "GET \(path) HTTP/1.1",
-            "Host: \(hostHeader)",
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            "Sec-WebSocket-Version: 13",
-            "Sec-WebSocket-Key: \(wsKey)",
-            "X-Sentinel-App: \(connection.secret.rawValue)",
-        ]
-        if let cookieValue = LoopbackHTTP.cookieHeaderValue(from: cookie) {
-            lines.append("Cookie: \(cookieValue)")
-        }
-        let wire = Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
 
         do {
-            try await transport.send(wire)
-            let (responseHead, leftover) = try await readUpgradeHead(from: transport, port: connection.port)
-            try validateUpgradeResponse(responseHead, wsKey: wsKey, port: connection.port)
-            let session = LoopbackMSEWebSocketSession(transport: transport, maximumMessageSize: maximumMessageSize)
-            if !leftover.isEmpty {
-                await session.seedBuffer(leftover)
+            if upgraded.response.status == 403 {
+                throw MSEUpgradeRefused()
             }
-            return session
+            try LoopbackWebSocket.validateUpgradeResponse(
+                upgraded.response,
+                wsKey: upgraded.wsKey,
+                port: connection.port
+            )
         } catch {
-            await transport.close()
+            await upgraded.transport.close()
             throw error
         }
-    }
-
-    private func seedBuffer(_ data: Data) {
-        readBuffer.append(data)
+        return LoopbackMSEWebSocketSession(
+            transport: upgraded.transport,
+            maximumMessageSize: maximumMessageSize,
+            initial: upgraded.response.body
+        )
     }
 
     func sendText(_ text: String) async throws {
@@ -457,7 +345,6 @@ private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
     func receive() async throws -> MSEWireMessage {
         while !closed {
             guard let frame = try await readNextFrame() else {
-                closed = true
                 return .closed(code: 1006, reason: "unexpected eof")
             }
 
@@ -472,7 +359,7 @@ private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
                 fragmentedPayload.append(frame.payload)
                 if frame.fin {
                     let complete = fragmentedPayload
-                    fragmentedPayload.removeAll(keepingCapacity: false)
+                    fragmentedPayload = Data()
                     fragmentedOpcode = nil
                     if baseOpcode == 0x1 {
                         return .text(String(decoding: complete, as: UTF8.self))
@@ -492,18 +379,15 @@ private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
                 fragmentedOpcode = 0x2
                 fragmentedPayload = frame.payload
             case 0x8: // close
-                let code: UInt16?
-                let reason: String
+                var code: UInt16?
+                var reason = ""
                 if frame.payload.count >= 2 {
                     let b = frame.payload.startIndex
                     code = (UInt16(frame.payload[b]) << 8) | UInt16(frame.payload[b + 1])
                     reason = String(decoding: frame.payload[(b + 2)...], as: UTF8.self)
-                } else {
-                    code = nil
-                    reason = ""
                 }
                 closed = true
-                try? await sendFrame(opcode: 0x8, payload: frame.payload.prefix(2))
+                try? await sendFrame(opcode: 0x8, payload: Data(frame.payload.prefix(2)))
                 return .closed(code: code, reason: reason)
             case 0x9: // ping
                 try await sendFrame(opcode: 0xA, payload: frame.payload)
@@ -516,10 +400,12 @@ private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
         return .closed(code: 1000, reason: "closed")
     }
 
+    /// Always releases the socket, also after the peer closed first.
     func close() async {
-        guard !closed else { return }
-        closed = true
-        try? await sendFrame(opcode: 0x8, payload: Data([0x03, 0xE8]))
+        if !closed {
+            closed = true
+            try? await sendFrame(opcode: 0x8, payload: Data([0x03, 0xE8]))
+        }
         await transport.close()
     }
 
@@ -541,42 +427,27 @@ private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
     }
 
     private func consume(_ count: Int) -> Data {
-        let base = readBuffer.startIndex
-        let out = Data(readBuffer[base..<(base + count)])
-        if count == readBuffer.count {
-            readBuffer.removeAll(keepingCapacity: true)
-        } else {
-            readBuffer = Data(readBuffer[(base + count)...])
-        }
+        let out = Data(readBuffer.prefix(count))
+        readBuffer = Data(readBuffer.dropFirst(count))
         return out
     }
 
     private func readNextFrame() async throws -> RawWSFrame? {
         guard try await ensureBytes(2) else { return nil }
-        let b0 = readBuffer[readBuffer.startIndex]
-        let b1 = readBuffer[readBuffer.startIndex + 1]
-        _ = consume(2)
+        let head = consume(2)
+        let b0 = head[head.startIndex]
+        let b1 = head[head.startIndex + 1]
 
         let fin = (b0 & 0x80) != 0
         let opcode = b0 & 0x0F
         let masked = (b1 & 0x80) != 0
         let len7 = UInt64(b1 & 0x7F)
 
-        let payloadLen64: UInt64
-        if len7 < 126 {
-            payloadLen64 = len7
-        } else if len7 == 126 {
-            guard try await ensureBytes(2) else { return nil }
-            let ext = consume(2)
-            payloadLen64 = (UInt64(ext[ext.startIndex]) << 8) | UInt64(ext[ext.startIndex + 1])
-        } else {
-            guard try await ensureBytes(8) else { return nil }
-            let ext = consume(8)
-            var value: UInt64 = 0
-            for byte in ext {
-                value = (value << 8) | UInt64(byte)
-            }
-            payloadLen64 = value
+        var payloadLen64 = len7
+        if len7 >= 126 {
+            let width = len7 == 126 ? 2 : 8
+            guard try await ensureBytes(width) else { return nil }
+            payloadLen64 = consume(width).reduce(0) { ($0 << 8) | UInt64($1) }
         }
 
         guard payloadLen64 <= UInt64(maximumMessageSize) else {
@@ -634,75 +505,5 @@ private actor LoopbackMSEWebSocketSession: MSEWebSocketSession {
         frame.append(contentsOf: masked)
 
         try await transport.send(frame)
-    }
-
-    private struct UpgradeHead {
-        let status: Int
-        let headers: [String: String]
-    }
-
-    private static func readUpgradeHead(
-        from transport: any LoopbackTransport,
-        port: UInt16
-    ) async throws -> (UpgradeHead, Data) {
-        let delimiter = Data([0x0D, 0x0A, 0x0D, 0x0A])
-        let maxHeaderBytes = 64 * 1024
-        var buffer = Data()
-
-        while true {
-            if let range = buffer.range(of: delimiter) {
-                let headData = Data(buffer[..<range.lowerBound])
-                let leftover = Data(buffer[range.upperBound...])
-                let head = try parseUpgradeHead(headData, port: port)
-                return (head, leftover)
-            }
-            guard buffer.count < maxHeaderBytes else {
-                throw VerifiedConnectionError.unverified(port: port, reason: "upgrade header too large")
-            }
-            let chunk = try await transport.receive(maximumLength: 16 * 1024)
-            guard !chunk.isEmpty else {
-                throw VerifiedConnectionError.unverified(port: port, reason: "connection closed during upgrade")
-            }
-            buffer.append(chunk)
-        }
-    }
-
-    private static func parseUpgradeHead(_ data: Data, port: UInt16) throws -> UpgradeHead {
-        let text = String(decoding: data, as: UTF8.self)
-        let lines = text.split(separator: "\r\n", omittingEmptySubsequences: false)
-        guard let statusLine = lines.first else {
-            throw VerifiedConnectionError.unverified(port: port, reason: "empty upgrade response")
-        }
-        let parts = statusLine.split(separator: " ")
-        guard parts.count >= 2, let status = Int(parts[1]) else {
-            throw VerifiedConnectionError.unverified(port: port, reason: "malformed upgrade status line")
-        }
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() where !line.isEmpty {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            headers[key] = value
-        }
-        return UpgradeHead(status: status, headers: headers)
-    }
-
-    private static func validateUpgradeResponse(_ head: UpgradeHead, wsKey: String, port: UInt16) throws {
-        guard head.status == 101 else {
-            throw VerifiedConnectionError.unverified(port: port, reason: "unexpected websocket upgrade status \(head.status)")
-        }
-        guard head.headers["upgrade"]?.lowercased() == "websocket" else {
-            throw VerifiedConnectionError.unverified(port: port, reason: "missing or invalid Upgrade header")
-        }
-        let connTokens = (head.headers["connection"] ?? "")
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        guard connTokens.contains("upgrade") else {
-            throw VerifiedConnectionError.unverified(port: port, reason: "missing upgrade token in Connection header")
-        }
-        let expectedAccept = Data(Insecure.SHA1.hash(data: Data((wsKey + wsGUID).utf8))).base64EncodedString()
-        guard head.headers["sec-websocket-accept"] == expectedAccept else {
-            throw VerifiedConnectionError.unverified(port: port, reason: "invalid Sec-WebSocket-Accept header")
-        }
     }
 }
