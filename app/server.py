@@ -1093,6 +1093,9 @@ _ws_log = logging.getLogger("sentinel.ws")
 _DISALLOWED_CAND_IPS = {"127.0.0.1", "0.0.0.0", "::", "::1"}
 _MDNS_LOCAL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local")
 _WS_MAX_CLIENT_MSG_BYTES = 64 * 1024
+_WS_SIGNALLING_TYPES = {"mse", "webrtc/offer", "webrtc/candidate"}   # what the players send
+# What may follow "typ host": browsers append these. None of them names an address (raddr/rport would).
+_CAND_EXTENSIONS = {"generation", "ufrag", "network-id", "network-cost"}
 
 
 def _parse_ws_client_message(raw_text: str) -> tuple[str, str | None]:
@@ -1113,7 +1116,7 @@ def _parse_ws_client_message(raw_text: str) -> tuple[str, str | None]:
 
     try:
         obj = json.loads(raw_text, object_pairs_hook=_hook)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):   # RecursionError: deeply nested brackets
         raise ValueError("invalid json") from None
     if type(obj) is not dict:
         raise ValueError("message must be a JSON object")
@@ -1141,7 +1144,8 @@ def _is_allowed_ice_candidate(candidate_str: str, peer_ip: str | None) -> bool:
     """Allow only UDP host ICE candidates for the connected peer's IP or a single-label .local mDNS hostname."""
     if type(candidate_str) is not str:
         return False
-    if any(ch in candidate_str for ch in ("\r", "\n", "\x00")):
+    # printable ASCII only: a tab or line break could be read as a field separator by go2rtc but not by us
+    if not (candidate_str.isascii() and candidate_str.isprintable()):
         return False
     s = candidate_str.strip()
     if s.lower().startswith("a=candidate:"):
@@ -1151,8 +1155,10 @@ def _is_allowed_ice_candidate(candidate_str: str, peer_ip: str | None) -> bool:
     else:
         return False
     parts = s.split(" ")
-    # foundation component transport priority address port typ host (no trailing extensions)
-    if len(parts) != 8:
+    # foundation component transport priority address port typ host [name value]...
+    if len(parts) < 8 or len(parts) % 2 or not all(parts):
+        return False
+    if any(name.lower() not in _CAND_EXTENSIONS for name in parts[8::2]):
         return False
     component = parts[1]
     transport = parts[2].lower()
@@ -1202,9 +1208,10 @@ async def ws_proxy(ws: WebSocket, src: str):
         return
     await ws.accept()
     tracked = _ws_track(p, ws)
-    secret_on = appsecret.enabled()
+    peer_ip = ws.client.host if ws.client else None   # the socket's own peer: no X-Forwarded-For
+    allowed_types = _WS_SIGNALLING_TYPES
     try:
-        if secret_on:
+        if appsecret.enabled():
             g = state["go2rtc"]
             sock_path = g.socket_path() if g else None
             if not sock_path:
@@ -1212,8 +1219,8 @@ async def ws_proxy(ws: WebSocket, src: str):
             internal_src = appsecret.internal_stream_name(src)
             auth_header = g._auth_header()
             lan_on = await run_in_threadpool(go2rtc.lan_state, go2rtc.WEBRTC_HOST)
-            allowed_types = {"mse", "webrtc/offer", "webrtc/candidate"} if lan_on else {"mse"}
-            peer_ip = ws.client.host if ws.client else None
+            if not lan_on:
+                allowed_types = {"mse"}
             upstream = websockets.unix_connect(
                 sock_path,
                 f"ws://localhost/api/ws?src={quote(internal_src)}",
@@ -1237,12 +1244,6 @@ async def ws_proxy(ws: WebSocket, src: str):
                     m = await ws.receive()
                     if m["type"] == "websocket.disconnect":
                         return
-                    if not secret_on:
-                        if m.get("text") is not None:
-                            await up.send(m["text"])
-                        elif m.get("bytes") is not None:
-                            await up.send(m["bytes"])
-                        continue
                     if m.get("bytes") is not None:
                         _note_drop("binary")
                         continue
