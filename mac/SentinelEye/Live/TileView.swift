@@ -43,8 +43,15 @@ typealias TileStreamMaker = @MainActor (
 
 /// The layer a tile draws on. Pictures are enqueued from decoder threads, so 16 tiles do not draw through the UI thread.
 final class TileScreen: @unchecked Sendable {
-    let layer = AVSampleBufferDisplayLayer()
+    let layer: AVSampleBufferDisplayLayer
+    /// Taken once: the renderer may be fed from any thread, the layer belongs to the view.
+    private let renderer: AVSampleBufferVideoRenderer
     private let lock = NSLock()
+
+    init() {
+        layer = AVSampleBufferDisplayLayer()
+        renderer = layer.sampleBufferRenderer
+    }
 
     func show(_ picture: DecodedPicture) {
         var format: CMVideoFormatDescription?
@@ -62,7 +69,6 @@ final class TileScreen: @unchecked Sendable {
         // Live: there is no timeline to wait for.
         buffer.sampleAttachments[0][.displayImmediately] = true
         lock.withLock {
-            let renderer = layer.sampleBufferRenderer
             // After sleep or a GPU reset the renderer takes nothing until it is flushed.
             if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
             renderer.enqueue(buffer)

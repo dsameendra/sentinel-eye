@@ -255,7 +255,8 @@ final class VideoDecoder: @unchecked Sendable {
                 return DecodedPicture(pixelBuffer: picture.pixelBuffer, pts: pts, timescale: timescale)
             case .failed:
                 state.statistics.errors += 1
-                state.errorTimes.append(time)
+                // Only a hardware session has a fallback to count towards (and `tick` only prunes for one).
+                if state.mode == .hardware { state.errorTimes.append(time) }
             case .dropped:
                 state.statistics.dropped += 1
             }
