@@ -36,20 +36,18 @@ public struct ShellView: View {
         }
         .background(Color.sentinelGraphiteBg)
         .toolbar {
-            // Exports is a panel, not a destination: it stays reachable from every screen, for operators and admins.
-            if router.capabilities.showExportsButton {
+            // Exports is a panel, not a destination: it stays reachable from every screen, for operators and admins,
+            // as long as the server lists any job.
+            if router.capabilities.showExportsButton, let exports = context.features.exports,
+               ExportTray.isButtonVisible(exports.jobs)
+            {
                 ToolbarItem {
-                    Button {
-                        isShowingExports.toggle()
-                    } label: {
-                        Label("Exports", systemImage: "square.and.arrow.down.on.square")
-                    }
-                    .help("Exports")
-                    .accessibilityIdentifier("shell.exports")
-                    .popover(isPresented: $isShowingExports, arrowEdge: .bottom) {
-                        ExportsScreen(context: context)
-                            .frame(width: 420, height: 360)
-                    }
+                    exportsButton(inProgress: ExportTray.inProgressCount(exports.jobs))
+                }
+            }
+            if router.capabilities.showNotificationsBell, let bell = context.features.bell {
+                ToolbarItem {
+                    BellButton(router: router, center: bell)
                 }
             }
         }
@@ -73,6 +71,29 @@ public struct ShellView: View {
             }
         } message: {
             Text("You have unsaved changes. Leaving now will discard them.")
+        }
+    }
+
+    private func exportsButton(inProgress: Int) -> some View {
+        let title = inProgress > 0 ? "Exports — \(inProgress) in progress" : "Exports"
+        return Button {
+            isShowingExports.toggle()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "square.and.arrow.down.on.square")
+                if inProgress > 0 {
+                    Text(String(inProgress))
+                        .font(.system(size: DesignTokens.Typography.micro, weight: .semibold))
+                        .monospacedDigit()
+                }
+            }
+        }
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("shell.exports")
+        .popover(isPresented: $isShowingExports, arrowEdge: .bottom) {
+            ExportsScreen(context: context)
+                .frame(width: 420, height: 360)
         }
     }
 
@@ -271,9 +292,17 @@ public struct ShellView: View {
     private func toastOverlay(_ message: String) -> some View {
         GlassSurface(name: "toast", cornerRadius: DesignTokens.Radius.md) {
             HStack(spacing: DesignTokens.Spacing.sm) {
-                Text(message)
-                    .font(.system(size: DesignTokens.Typography.small))
-                    .foregroundStyle(Color.sentinelTextPrimary)
+                if let action = router.toastAction {
+                    Button {
+                        router.dismissToast()
+                        action()
+                    } label: {
+                        toastText(message)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    toastText(message)
+                }
                 Button {
                     router.dismissToast()
                 } label: {
@@ -287,6 +316,12 @@ public struct ShellView: View {
             .padding(.vertical, DesignTokens.Spacing.sm)
         }
         .accessibilityIdentifier("shell.toast")
+    }
+
+    private func toastText(_ message: String) -> some View {
+        Text(message)
+            .font(.system(size: DesignTokens.Typography.small))
+            .foregroundStyle(Color.sentinelTextPrimary)
     }
 
     private func symbolName(for destination: NavDestination) -> String {

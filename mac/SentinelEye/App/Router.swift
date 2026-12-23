@@ -10,6 +10,8 @@ import SentinelCore
 public final class Router {
     public private(set) var core: RouterCore
     public var toastMessage: String?
+    /// What a click on the current toast does; nil for a plain message.
+    public private(set) var toastAction: (@MainActor () -> Void)?
     public var pendingPrompt: UnsavedChangesPrompt?
     public var onAccountAction: ((AccountMenuAction) -> Void)?
     public var onConfirmCloseWindow: (() -> Void)?
@@ -165,12 +167,14 @@ public final class Router {
         }
     }
 
-    public func showToast(_ message: String) {
+    public func showToast(_ message: String, action: (@MainActor () -> Void)? = nil) {
         toastMessage = message
+        toastAction = action
     }
 
     public func dismissToast() {
         toastMessage = nil
+        toastAction = nil
     }
 
     private func apply(_ outcome: NavigationOutcome) {

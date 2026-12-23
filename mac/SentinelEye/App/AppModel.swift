@@ -24,6 +24,8 @@ final class AppModel {
     /// Generation of the backend `session.apiClient` talks to, so its answers are attributed to that backend.
     @ObservationIgnored private var clientGeneration = 0
     @ObservationIgnored private(set) var isShuttingDown = false
+    /// SwiftUI's `openWindow`, which only a view can get hold of; for the Dock menu once the window is closed.
+    @ObservationIgnored var openMainWindow: (() -> Void)?
 
     var session: SessionStore { context.session }
     var router: Router { context.router }
@@ -37,6 +39,9 @@ final class AppModel {
             closeAllSockets: { await sockets.closeAll() }
         )
         context = AppContext(session: session, router: Router(), sockets: sockets)
+        if case let .engine(plan) = source {
+            context.internalExportsDirectory = plan.dataDirectory.appendingPathComponent("exports")
+        }
 
         session.onLaunchOutcome = { [weak self] in self?.sessionAnswered($0) }
         session.onUnverifiedBackend = { [weak self] in
@@ -142,6 +147,7 @@ final class AppModel {
         let effects = next.handle(event)
         // The supervisor repeats `.healthy` every second; don't invalidate every view for it.
         if next != flow { flow = next }
+        context.isRestarting = flow.isRestarting
         for effect in effects {
             perform(effect)
         }
@@ -167,6 +173,7 @@ final class AppModel {
         case let .openShell(me):
             openShell(me)
         case .closeShell:
+            context.features.close()
             router.isDirty = false
             router.cancelDiscard()
             router.dismissToast()
@@ -483,6 +490,7 @@ final class AppModel {
     private func openShell(_ me: MeDTO) {
         signInNotice = nil
         router.updatePrincipal(AppPrincipal.from(me: me))
+        context.features.open(me)
         Task {
             guard let saved = await session.consumePendingRoute(),
                   let route = DeepLinkParser.parse(string: saved) else { return }

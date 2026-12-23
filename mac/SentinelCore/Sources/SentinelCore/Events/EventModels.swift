@@ -67,3 +67,14 @@ public struct RecorderClockDTO: Decodable, Equatable, Sendable {
         case ready
     }
 }
+
+/// The part of `GET /api/settings` a camera list needs. An operator's body has no recorder connection worth decoding
+/// (app/server.py:277-281), so the screens that only name cameras don't ask for one.
+public struct CameraListDTO: Decodable, Equatable, Sendable {
+    public struct Order: Decodable, Equatable, Sendable {
+        public let order: [String]?
+    }
+
+    public let channels: [ChannelDTO]
+    public let display: Order
+}

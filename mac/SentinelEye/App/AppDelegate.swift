@@ -23,6 +23,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.start()
     }
 
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        DockMenu.make(context: model.context, showMainWindow: { [weak model] in
+            DockMenu.showMainWindow(open: model?.openMainWindow)
+        })
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         #if DEBUG
         if case .inert = model.source { return false }
