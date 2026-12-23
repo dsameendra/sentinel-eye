@@ -32,6 +32,8 @@ sys.path.insert(0, str(HERE.parent))
 import mac_it_live_mse as rig  # noqa: E402  (U-31's harness: binaries, ports, process-group teardown)
 
 FPS = 25
+OUTAGE_GAP = 0.5     # a pause between two pictures longer than this is an outage
+STILL_PLAYING = 6.0  # back means a picture this close to the end of the run (AC-304: live = a frame within 6 s)
 PASS = []
 
 
@@ -56,13 +58,17 @@ def run_child_backend(port: int, ffmpeg_bin: str):
     import go2rtc as g2
     import server
 
-    camera = (f"exec:{ffmpeg_bin} -hide_banner -loglevel error -re -f lavfi -i testsrc=size=320x240:rate={FPS} "
-              f"-c:v libx264 -preset ultrafast -tune zerolatency -g {FPS} -pix_fmt yuv420p "
-              f"-rtsp_transport tcp -f rtsp {{output}}")
     original = g2.source_for
 
+    # go2rtc derives an exec source's publish URL from its command line, so the title keeps each channel's command
+    # unique: identical cameras collide on one URL when go2rtc restarts and they all publish again.
+    def camera(channel_id: str) -> str:
+        return (f"exec:{ffmpeg_bin} -hide_banner -loglevel error -re -f lavfi -i testsrc=size=320x240:rate={FPS} "
+                f"-c:v libx264 -preset ultrafast -tune zerolatency -g {FPS} -pix_fmt yuv420p "
+                f"-metadata title={channel_id} -rtsp_transport tcp -f rtsp {{output}}")
+
     def synthetic(settings_obj, ch, kind="sub", **kwargs):
-        return camera if kind == "sub" else original(settings_obj, ch, kind, **kwargs)
+        return camera(ch.id) if kind == "sub" else original(settings_obj, ch, kind, **kwargs)
 
     g2.source_for = synthetic
 
@@ -164,15 +170,18 @@ def wait_for_file(path: Path, proc: subprocess.Popen, timeout: float) -> bool:
     return False
 
 
-def recovery_after(times: list[float], killed_at: float):
-    """Seconds from the kill to the first picture after the outage, None if there was no outage or no return."""
+def recovery_after(times: list[float], killed_at: float, ended_at: float):
+    """Seconds from the kill to the first picture after the outage; 0.0 if the tile was back before a gap over
+    OUTAGE_GAP could be seen; None if it never came back (a few buffered pictures after the kill are not a return)."""
+    if not times or ended_at - times[-1] > STILL_PLAYING:
+        return None
     for previous, current in zip(times, times[1:]):
-        if current - previous > 0.5 and current > killed_at:
+        if current - previous > OUTAGE_GAP and current > killed_at:
             return current - killed_at
-    return None
+    return 0.0
 
 
-def judge(report: dict, args, software: bool, seconds: int, killed_at: float | None) -> None:
+def judge(report: dict, args, software: bool, seconds: int, killed_at: float | None, ended_at: float) -> None:
     tiles = report["tiles"]
     summary = [{k: v for k, v in tile.items() if k != "pictureTimes"} for tile in tiles]
     check(f"all {args.tiles} tile(s) became live", report["becameLive"] and len(tiles) == args.tiles, summary)
@@ -194,11 +203,12 @@ def judge(report: dict, args, software: bool, seconds: int, killed_at: float | N
         check("H.264 decoded in hardware", all(tile["hardware"] and all(tile["hardware"]) for tile in tiles),
               [tile["hardware"] for tile in tiles])
     if killed_at:
-        back = [recovery_after(tile["pictureTimes"], killed_at) for tile in tiles]
-        shown = [None if value is None else round(value, 2) for value in back]
+        back = [recovery_after(tile["pictureTimes"], killed_at, ended_at) for tile in tiles]
+        shown = ["never" if value is None else f"<{OUTAGE_GAP}" if value == 0.0 else round(value, 2) for value in back]
         print(f"     seconds from the go2rtc kill to the next picture: {shown}")
-        returned = all(value is not None for value in back)
-        check("every tile saw the outage and came back", returned, shown)
+        never = [f"t{n}" for n, value in enumerate(back, 1) if value is None]
+        returned = not never
+        check("every tile came back after the go2rtc kill", returned, f"never back: {never}")
         if software:
             check("every tile back within 30 s", returned and max(back) <= 30.0, shown)
         else:
@@ -279,7 +289,8 @@ def main():
         ran = runner.poll() == 0 and out.is_file()
         check("TileSoakTests ran to the end", ran, f"exit={runner.poll()} result={out.is_file()}")
         if ran:
-            judge(json.loads(out.read_text()), args, args.software, seconds, killed_at)
+            # The test writes its report as soon as the measured run ends, so the file's time is the run's end.
+            judge(json.loads(out.read_text()), args, args.software, seconds, killed_at, out.stat().st_mtime)
         else:
             print(log.read_text()[-3000:])
     finally:

@@ -30,7 +30,9 @@
 //       public mutating func decoderRestarted()                    // status is wait until the next frameAdvanced
 //       public mutating func tick(now: Duration) -> [TileAction]
 //       public mutating func streamReconnected(now: Duration)      // the stream reconnected by itself
-//       public mutating func resume(now: Duration) -> [TileAction] // didWake / app activation
+//       public mutating func resume(now: Duration) -> [TileAction] // after system wake: always [.reconnect]
+//       public mutating func appActivated(now: Duration) -> [TileAction] // the app became active: [] and no change
+//                                                                  // while status(now:) is live, else as resume
 //       public mutating func requestQuality(_ quality: TileQuality, now: Duration)
 //       public mutating func pendingStreamAdvanced(now: Duration)  // first picture of the pending stream: switch
 //   }
@@ -161,7 +163,7 @@ struct TileStatusMachineReconnectTests {
         #expect(machine.tick(now: at(24_001)) == [.reconnect])
     }
 
-    @Test("wake or activation reconnects at once, even while live or just after a reconnect")
+    @Test("system wake reconnects at once, even while live or just after a reconnect")
     func resumeReconnectsImmediately() {
         var machine = TileStatusMachine(quality: .sd, now: at(0))
         machine.frameAdvanced(now: at(1_000))
@@ -175,6 +177,63 @@ struct TileStatusMachineReconnectTests {
         #expect(machine.resume(now: at(50_000)) == [.reconnect])
         #expect(machine.tick(now: at(61_999)) == [])
         #expect(machine.tick(now: at(62_001)) == [.reconnect])
+    }
+
+    @Test("activation leaves a live stream alone, up to 6.000 s after its last frame")
+    func activationLeavesLiveStreamAlone() {
+        var machine = TileStatusMachine(quality: .sd, now: at(0))
+        machine.frameAdvanced(now: at(20_000))
+        #expect(machine.appActivated(now: at(20_100)) == [])
+        #expect(machine.appActivated(now: at(26_000)) == [])
+        #expect(machine.status(now: at(26_000)) == .live)
+    }
+
+    @Test("activation of a live stream is not a reconnect: the 12 s throttle is untouched")
+    func activationOfLiveStreamKeepsThrottle() {
+        var machine = TileStatusMachine(quality: .sd, now: at(0))
+        machine.frameAdvanced(now: at(100_000))
+        #expect(machine.appActivated(now: at(105_000)) == [])
+        #expect(machine.tick(now: at(112_000)) == [])
+        #expect(machine.tick(now: at(112_001)) == [.reconnect])
+    }
+
+    @Test("activation reconnects a stalled stream, whether it shows wait or off")
+    func activationReconnectsStalledStream() {
+        var waiting = TileStatusMachine(quality: .sd, now: at(0))
+        waiting.frameAdvanced(now: at(1_000))
+        #expect(waiting.status(now: at(7_001)) == .wait)
+        #expect(waiting.appActivated(now: at(7_001)) == [.reconnect])
+
+        var off = TileStatusMachine(quality: .sd, now: at(0))
+        off.frameAdvanced(now: at(20_000))
+        #expect(off.status(now: at(26_001)) == .off)
+        #expect(off.appActivated(now: at(26_001)) == [.reconnect])
+    }
+
+    @Test("activation reconnects a tile without a frame at once, even just after a reconnect")
+    func activationReconnectsTileWithoutFrame() {
+        var young = TileStatusMachine(quality: .sd, now: at(0))
+        #expect(young.appActivated(now: at(1_000)) == [.reconnect])
+
+        var throttled = TileStatusMachine(quality: .sd, now: at(0))
+        #expect(throttled.tick(now: at(12_001)) == [.reconnect])
+        #expect(throttled.appActivated(now: at(12_100)) == [.reconnect])
+    }
+
+    @Test("a reconnect made by activation restarts the 12 s throttle")
+    func activationReconnectRestartsThrottle() {
+        var machine = TileStatusMachine(quality: .sd, now: at(0))
+        #expect(machine.appActivated(now: at(50_000)) == [.reconnect])
+        #expect(machine.tick(now: at(61_999)) == [])
+        #expect(machine.tick(now: at(62_001)) == [.reconnect])
+    }
+
+    @Test("activation goes by the status, not by the age of the last frame: a restarted decoder is not live")
+    func activationReconnectsDuringDecoderRestart() {
+        var machine = TileStatusMachine(quality: .sd, now: at(0))
+        machine.frameAdvanced(now: at(10_000))
+        machine.decoderRestarted()
+        #expect(machine.appActivated(now: at(10_001)) == [.reconnect])
     }
 
     @Test("a restarted decoder shows wait, although the last frame is recent")

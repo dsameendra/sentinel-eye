@@ -85,7 +85,10 @@
 //            makeStream: @escaping TileStreamMaker, onToast: @escaping @MainActor (String) -> Void)
 //       func start(); func stop()
 //       func tick()                       // machine and decoder watchdogs
-//       func resume()                     // didWake / app activation
+//       func resume()                     // after system wake (NSWorkspace.didWakeNotification, screen unlock,
+//                                         // M-024): restarts the stream, live or not
+//       func appActivated()               // the app became active (NSApplication.didBecomeActiveNotification):
+//                                         // restarts the stream only if the tile is not live at the time of the call
 //       func requestQuality(_ quality: TileQuality)
 //       var status: TileStatus { get }    // as of the last tick or stream event
 //       var veil: TileVeil? { get }
@@ -564,10 +567,60 @@ final class TilePipelineTests: XCTestCase {
         pipeline.stop()
     }
 
-    func testResumeReconnectsAtOnce() {
+    func testWakeReconnectsAtOnce() {
         let pipeline = pipeline()
         clock.advance(.seconds(1))
         pipeline.resume()
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(running.count, 1)
+        pipeline.stop()
+    }
+
+    func testWakeRestartsALiveTileToo() async throws {
+        let pipeline = pipeline()
+        await streams[0].deliverConfig()
+        await streams[0].deliverSample(0, keyframe: true)
+        try await until { pipeline.tick(); return pipeline.status == .live }
+        clock.advance(.seconds(1))
+        pipeline.resume()
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(running.count, 1)
+        pipeline.stop()
+    }
+
+    func testALiveTileSurvivesActivation() async throws {
+        let pipeline = pipeline()
+        await streams[0].deliverConfig()
+        await streams[0].deliverSample(0, keyframe: true)
+        try await until { pipeline.tick(); return pipeline.status == .live }
+        clock.advance(.seconds(1))
+        pipeline.appActivated()
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(streams.map(\.stops), [0], "a live stream must be left alone")
+        XCTAssertEqual(pipeline.status, .live)
+        XCTAssertNil(pipeline.veil)
+        XCTAssertEqual(factory.sessions.map(\.invalidated), [false])
+        await streams[0].deliverSample(1, keyframe: false)
+        try await until { pipeline.statistics.decoded == 2 }
+        pipeline.stop()
+    }
+
+    func testActivationRestartsATileThatIsNotLive() {
+        let pipeline = pipeline()
+        clock.advance(.seconds(1))
+        pipeline.appActivated()
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(running.count, 1)
+        pipeline.stop()
+    }
+
+    func testActivationRestartsATileThatStalledSinceItsLastTick() async throws {
+        let pipeline = pipeline()
+        await streams[0].deliverConfig()
+        await streams[0].deliverSample(0, keyframe: true)
+        try await until { pipeline.tick(); return pipeline.status == .live }
+        clock.advance(.milliseconds(6_001))  // no tick: `status` still says live
+        pipeline.appActivated()
         XCTAssertEqual(starts, 2)
         XCTAssertEqual(running.count, 1)
         pipeline.stop()
