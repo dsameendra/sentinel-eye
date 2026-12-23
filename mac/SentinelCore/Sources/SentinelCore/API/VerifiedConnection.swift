@@ -71,10 +71,16 @@ public enum VerifiedConnectionError: Error, Equatable, Sendable, CustomStringCon
 }
 
 extension VerifiedConnectionError {
+    /// Starts the `reason` of an `.unverified` thrown by the listener ownership check.
+    static let ownershipRefusal = "ownership check failed: "
+
     /// Whether trying again cannot help: a listener that answered wrongly, or a request that is itself invalid.
     var isFinal: Bool {
         switch self {
-        case .unverified, .invalidRequest: return true
+        // AC-028, AC-029: a listener the ownership check refused was sent nothing, and the next one on the port may
+        // be our restarted backend, so a client may look again. It still counts against the backend below.
+        case let .unverified(_, reason): return !reason.hasPrefix(Self.ownershipRefusal)
+        case .invalidRequest: return true
         case .unanswered, .ownerUnknown, .connectionClosed, .timeout: return false
         }
     }
@@ -359,6 +365,8 @@ public final class VerifiedConnection: Sendable {
     public let helloTimeout: Duration
     public let expectedOwner: ProcessIdentity?
     public let ownership: ListenerOwnership?
+    /// Set by the restart-aware init; `expectedOwner` is then unused.
+    private let currentOwner: (@Sendable () -> ProcessIdentity?)?
     private let ownershipRecheckDelay: Duration
     private static let ownershipLooks = 3
     private let transportFactory: LoopbackTransportFactory
@@ -439,6 +447,30 @@ public final class VerifiedConnection: Sendable {
         self.expectedOwner = expectedOwner
         self.ownership = ownership
         self.ownershipRecheckDelay = ownershipRecheckDelay
+        self.currentOwner = nil
+        self.transportFactory = transportFactory
+    }
+
+    /// For a backend that can restart: `currentOwner` (the process the supervisor last spawned) is read before
+    /// every check, so a new pid is accepted once it is recorded. nil refuses the connection.
+    public init(
+        host: String = "127.0.0.1",
+        port: UInt16,
+        secret: AppSecret,
+        helloTimeout: Duration = .seconds(1),
+        ownership: ListenerOwnership,
+        currentOwner: @escaping @Sendable () -> ProcessIdentity?,
+        ownershipRecheckDelay: Duration = .milliseconds(300),
+        transportFactory: @escaping LoopbackTransportFactory = VerifiedConnection.defaultTransportFactory
+    ) {
+        self.host = host
+        self.port = port
+        self.secret = secret
+        self.helloTimeout = helloTimeout
+        self.expectedOwner = nil
+        self.ownership = ownership
+        self.currentOwner = currentOwner
+        self.ownershipRecheckDelay = ownershipRecheckDelay
         self.transportFactory = transportFactory
     }
 
@@ -489,6 +521,7 @@ public final class VerifiedConnection: Sendable {
     ) async throws -> T {
         await state.acquire()
         do {
+            try Task.checkCancellation()
             let transport = try await verifyForRequestLocked(purpose: .http)
             let result = try await body(transport)
             await state.release()
@@ -526,23 +559,28 @@ public final class VerifiedConnection: Sendable {
     }
 
     /// One slow `lsof` on a loaded Mac is not an attack, so an unknown owner gets another look before it is refused.
+    /// Every refusal happens before anything is sent.
     private func verifyHostAndOwnership() async throws {
         guard Self.isLoopbackHost(host) else {
             throw VerifiedConnectionError.unverified(port: port, reason: "non-loopback host")
         }
-        if let ownership, let expectedOwner {
-            for look in 1 ... Self.ownershipLooks {
-                do {
-                    try ownership.verify(port: port, expected: expectedOwner)
-                    return
-                } catch let ListenerOwnershipError.unknown(_, cause) {
-                    guard look < Self.ownershipLooks else {
-                        throw VerifiedConnectionError.ownerUnknown(port: port, cause: cause)
-                    }
-                    try await Task.sleep(for: ownershipRecheckDelay)
-                } catch {
-                    throw VerifiedConnectionError.unverified(port: port, reason: "ownership check failed: \(error)")
+        guard let ownership, currentOwner != nil || expectedOwner != nil else { return }
+        for look in 1 ... Self.ownershipLooks {
+            do {
+                // read on every look: a restarted backend is accepted once the supervisor has recorded it
+                guard let owner = currentOwner.map({ $0() }) ?? expectedOwner else {
+                    // no recorded backend process: refuse, never skip the check
+                    throw ListenerOwnershipError.unknown(port: port, cause: .noListener)
                 }
+                try ownership.verify(port: port, expected: owner)
+                return
+            } catch let ListenerOwnershipError.unknown(_, cause) {
+                guard look < Self.ownershipLooks else {
+                    throw VerifiedConnectionError.ownerUnknown(port: port, cause: cause)
+                }
+                try await Task.sleep(for: ownershipRecheckDelay)
+            } catch {
+                throw VerifiedConnectionError.unverified(port: port, reason: "\(VerifiedConnectionError.ownershipRefusal)\(error)")
             }
         }
     }
@@ -562,6 +600,7 @@ public final class VerifiedConnection: Sendable {
             }
         } catch let err as VerifiedConnectionError {
             await transport.close()
+            try Self.rethrowCancellation(err)
             switch err {
             case .unverified, .unanswered, .ownerUnknown:
                 throw err
@@ -572,10 +611,19 @@ public final class VerifiedConnection: Sendable {
             }
         } catch {
             await transport.close()
+            try Self.rethrowCancellation(error)
             throw VerifiedConnectionError.unanswered(port: port, reason: String(describing: error))
         }
 
         return transport
+    }
+
+    /// A caller that gave up is not a listener that failed its hello. The cancelled socket can surface as almost any
+    /// error, so the task is asked too. A wrong answer stays a wrong answer.
+    private static func rethrowCancellation(_ error: any Error) throws {
+        if error is CancellationError { throw CancellationError() }
+        if case .unverified? = error as? VerifiedConnectionError { return }
+        try Task.checkCancellation()
     }
 
     private func verifyForRequestLocked(purpose: HelloProof.Purpose) async throws -> any LoopbackTransport {
@@ -631,6 +679,7 @@ public final class VerifiedConnection: Sendable {
 
     private func performHello(on transport: any LoopbackTransport, purpose: HelloProof.Purpose) async throws {
         try await transport.start()
+        try Task.checkCancellation() // a cancelled socket is "not ready", which must not read as a wrong listener
         guard transport.state == .ready else {
             throw VerifiedConnectionError.unverified(port: port, reason: "transport not ready")
         }
@@ -665,6 +714,7 @@ public final class VerifiedConnection: Sendable {
             throw VerifiedConnectionError.unverified(port: port, reason: "hello purpose mismatch")
         }
 
+        try Task.checkCancellation() // a cancelled socket has no endpoints either
         guard let remote = transport.remoteEndpoint, let local = transport.localEndpoint else {
             throw VerifiedConnectionError.unverified(port: port, reason: "missing connection endpoint")
         }

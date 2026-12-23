@@ -61,7 +61,8 @@ public enum PlaybackNote: Equatable, Sendable {
 
     private static func segment(_ o: [String: Any]) -> PlaybackSegment? {
         guard let codec = o["codec"] as? String, let source = o["time_source"] as? String,
-              let from = double(o["display_from"]), let first = double(o["first_utc"]) else { return nil }
+              let from = double(o["display_from"]), let first = double(o["first_utc"]),
+              PlaybackFrameParser.isUsableTime(from), PlaybackFrameParser.isUsableTime(first) else { return nil }
         var approx = false
         if let a = o["approx"] {
             guard let b = bool(a) else { return nil }
