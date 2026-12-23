@@ -16,10 +16,11 @@ public struct TimeLabel: Equatable, Sendable {
     /// nil (show a waiting state, never a guess) without a usable recorder offset, a segment note or a finite time.
     public init?(frameTime: Double, segment: PlaybackSegment?, utcOffsetMinutes: Int?) {
         guard let segment, let offset = utcOffsetMinutes, TimeFormat.isValidOffset(minutes: offset),
-              frameTime.isFinite, abs(frameTime) < 1e11 else { return nil }
+              PlaybackFrameParser.isUsableTime(frameTime) else { return nil }
         let parts = TimeFormat.parts(fromEpoch: frameTime.rounded(.down), offsetMinutes: offset)
         let clock = String(format: "%02d:%02d:%02d", parts.hour, parts.minute, parts.second)
-        isApproximate = segment.timeSource == "anchor" || segment.approx
+        // exact only when the server says so: a source this build does not know is not a calibration
+        isApproximate = segment.timeSource != "calibration" || segment.approx
         text = isApproximate ? "\u{2248} \(clock)" : clock
     }
 }

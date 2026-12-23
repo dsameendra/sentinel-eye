@@ -160,7 +160,11 @@ actor LoopbackWebSocketSession: MSEWebSocketSession {
                 await sendClose(Data(frame.payload.prefix(2)))
                 return .closed(code: code, reason: reason)
             case 0x9: // ping
-                try await sendFrame(opcode: 0xA, payload: frame.payload)
+                // bounded: a peer that stopped reading must not park the reader in the send
+                let payload = frame.payload
+                try await MSEClient.withDeadline(MSEClient.sendTimeout) {
+                    try await self.sendFrame(opcode: 0xA, payload: payload)
+                }
             case 0xA: // pong
                 continue
             default:

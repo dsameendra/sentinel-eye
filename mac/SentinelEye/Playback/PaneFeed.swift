@@ -84,14 +84,16 @@ final class PaneDecodeWorker: @unchecked Sendable {
     /// Frames handed to the decoder that gave no picture: lost, waiting for a keyframe, or silently dropped.
     private var _blank: Set<Double> = []
     private var _failedKeyframes = 0
-    private var _madePicture = false
+    private var _madePicture: Bool
     private var needsKeyframe = true   // touched on `queue` only
 
-    init(pane: Int) {
+    init(pane: Int, madePicture: Bool) {
+        _madePicture = madePicture
         store = PaneStore(paneID: pane, stepBackWindow: PaneStoreConstants.maxDecodedFrames)
     }
 
     var isBusy: Bool { lock.withLock { _busy } }
+    var madePicture: Bool { lock.withLock { _madePicture } }
     /// Decoding the same frame again would give nothing either.
     func isBlank(_ time: Double) -> Bool { lock.withLock { _blank.contains(time) } }
 
@@ -169,9 +171,9 @@ final class PaneSession {
     var restartedFor: Double?
     var undecodable: Double?
 
-    init(connection: PlaybackConnection, pane: Int, scale: String) {
+    init(connection: PlaybackConnection, pane: Int, scale: String, madePicture: Bool) {
         self.connection = connection
-        self.worker = PaneDecodeWorker(pane: pane)
+        self.worker = PaneDecodeWorker(pane: pane, madePicture: madePicture)
         self.feed = FeedPlan.State(hold: false, scale: scale)
     }
 

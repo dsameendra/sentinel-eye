@@ -45,8 +45,9 @@ public typealias LoopbackTransportFactory = @Sendable (
 /// Errors thrown by ``VerifiedConnection``, ``LoopbackHTTP``, and ``LoopbackWebSocket``.
 public enum VerifiedConnectionError: Error, Equatable, Sendable, CustomStringConvertible {
     case unverified(port: UInt16, reason: String)
-    /// The hello got no answer (refused, dropped or silent). No credential was written, so a fresh hello may
-    /// be tried; an answer that does not verify is `.unverified`.
+    /// Nothing answered a hello: the listener ownership check refused before one was sent, or the hello got no
+    /// answer (refused, dropped or silent). No credential was written, so it may be tried again; an answer that
+    /// does not verify is `.unverified`.
     case unanswered(port: UInt16, reason: String)
     case connectionClosed
     case invalidRequest(String)
@@ -345,6 +346,8 @@ public final class VerifiedConnection: Sendable {
     public let helloTimeout: Duration
     public let expectedOwner: ProcessIdentity?
     public let ownership: ListenerOwnership?
+    /// Set by the restart-aware init; `expectedOwner` is then unused.
+    private let currentOwner: (@Sendable () -> ProcessIdentity?)?
     private let transportFactory: LoopbackTransportFactory
     private let state = State()
 
@@ -421,6 +424,28 @@ public final class VerifiedConnection: Sendable {
         self.helloTimeout = helloTimeout
         self.expectedOwner = expectedOwner
         self.ownership = ownership
+        self.currentOwner = nil
+        self.transportFactory = transportFactory
+    }
+
+    /// For a backend that can restart: `currentOwner` (the process the supervisor last spawned) is read before
+    /// every check, so a new pid is accepted once it is recorded. nil refuses the connection.
+    public init(
+        host: String = "127.0.0.1",
+        port: UInt16,
+        secret: AppSecret,
+        helloTimeout: Duration = .seconds(1),
+        ownership: ListenerOwnership,
+        currentOwner: @escaping @Sendable () -> ProcessIdentity?,
+        transportFactory: @escaping LoopbackTransportFactory = VerifiedConnection.defaultTransportFactory
+    ) {
+        self.host = host
+        self.port = port
+        self.secret = secret
+        self.helloTimeout = helloTimeout
+        self.expectedOwner = nil
+        self.ownership = ownership
+        self.currentOwner = currentOwner
         self.transportFactory = transportFactory
     }
 
@@ -511,12 +536,24 @@ public final class VerifiedConnection: Sendable {
         guard Self.isLoopbackHost(host) else {
             throw VerifiedConnectionError.unverified(port: port, reason: "non-loopback host")
         }
-        if let ownership, let expectedOwner {
-            do {
-                try ownership.verify(port: port, expected: expectedOwner)
-            } catch {
-                throw VerifiedConnectionError.unverified(port: port, reason: "ownership check failed: \(error)")
+        guard let ownership else { return }
+        let owner: ProcessIdentity
+        if let currentOwner {
+            // no known backend process: refuse, never skip the check
+            guard let current = currentOwner() else {
+                throw VerifiedConnectionError.unanswered(port: port, reason: "ownership check failed: no backend process")
             }
+            owner = current
+        } else if let expectedOwner {
+            owner = expectedOwner
+        } else {
+            return
+        }
+        do {
+            try ownership.verify(port: port, expected: owner)
+        } catch {
+            // Refused with nothing sent. A restarting backend has no listener for a while and then a new pid.
+            throw VerifiedConnectionError.unanswered(port: port, reason: "ownership check failed: \(error)")
         }
     }
 

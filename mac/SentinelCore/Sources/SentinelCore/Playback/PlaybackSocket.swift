@@ -51,7 +51,7 @@ public typealias PlaybackConnector = @Sendable (_ channel: String, _ start: Stri
 
 /// One playback session on `/api/playback/ws` (PLAYBACK-WS-PROTOCOL.md). The app builds it on a
 /// `VerifiedConnection`, so every upgrade is preceded by a hello on its own connection (AC-029, AC-030); the
-/// `baseURL` form is a plain URLSession WebSocket for tests. Cancelling the stream (dropping the iteration) closes
+/// `baseURL` form is a plain, unverified URLSession WebSocket that only tests can reach. Cancelling the stream (dropping the iteration) closes
 /// the socket, which releases the recorder session.
 public struct PlaybackSocket: Sendable {
     public let baseURL: URL
@@ -59,7 +59,8 @@ public struct PlaybackSocket: Sendable {
     public let configuration: PlaybackSocketConfiguration
     private let connection: VerifiedConnection?
 
-    public init(baseURL: URL, sessionCookie: String?, configuration: PlaybackSocketConfiguration = .default) {
+    /// Internal: it sends the cookie with no hello, so app code must not reach it.
+    init(baseURL: URL, sessionCookie: String?, configuration: PlaybackSocketConfiguration = .default) {
         self.baseURL = baseURL
         self.sessionCookie = sessionCookie
         self.configuration = configuration
@@ -88,7 +89,7 @@ public struct PlaybackSocket: Sendable {
     }
 
     public func connect(channel: String, start: String, speed: String) -> PlaybackConnection {
-        let pump = Pump(capacity: Self.maxUnconsumed)
+        let pump = Pump(capacity: Self.maxUnconsumed, byteCapacity: Self.maxUnconsumedBytes)
         let outbox = Outbox()
         let task = Task {
             await run(channel: channel, start: start, speed: speed, pump: pump, outbox: outbox)
@@ -103,6 +104,9 @@ public struct PlaybackSocket: Sendable {
     }
 
     public static let maxUnconsumed = 8
+    /// And at most this many bytes of them: the next message is not read while this much waits (one message of any
+    /// size still passes).
+    static let maxUnconsumedBytes = 8 * 1024 * 1024
     static let handshakeTimeout: Duration = .seconds(10)
     static let pingInterval: Duration = .seconds(10)
     static let pongDeadline: Duration = .seconds(20)
@@ -160,19 +164,29 @@ public struct PlaybackSocket: Sendable {
     private final class Pump: @unchecked Sendable {
         private let lock = NSLock()
         private let capacity: Int
-        private var buffer: [PlaybackEvent] = []
+        private let byteCapacity: Int
+        private var buffer: [(event: PlaybackEvent, bytes: Int)] = []
+        private var bytes = 0
         private var ended = false      // no more events will be pushed
         private var aborted = false    // the consumer is gone
         private var consumer: CheckedContinuation<PlaybackEvent?, Never>?
         private var producer: CheckedContinuation<Void, Never>?
 
-        init(capacity: Int) { self.capacity = capacity }
+        init(capacity: Int, byteCapacity: Int) {
+            self.capacity = capacity
+            self.byteCapacity = byteCapacity
+        }
 
-        func push(_ event: PlaybackEvent) {
+        /// Lock held. An empty buffer (0 bytes) takes one more message, however large.
+        private var hasSpace: Bool { buffer.count < capacity && bytes < byteCapacity }
+
+        /// `bytes`: what the message took on the wire.
+        func push(_ event: PlaybackEvent, bytes size: Int = 0) {
             let waiting: CheckedContinuation<PlaybackEvent?, Never>? = lock.withLock {
                 if aborted { return nil }
                 if let c = consumer { consumer = nil; return c }
-                buffer.append(event)
+                buffer.append((event, size))
+                bytes += size
                 return nil
             }
             waiting?.resume(returning: event)
@@ -191,6 +205,7 @@ public struct PlaybackSocket: Sendable {
             let (c, p): (CheckedContinuation<PlaybackEvent?, Never>?, CheckedContinuation<Void, Never>?) = lock.withLock {
                 aborted = true
                 buffer.removeAll()
+                bytes = 0
                 defer { consumer = nil; producer = nil }
                 return (consumer, producer)
             }
@@ -202,7 +217,7 @@ public struct PlaybackSocket: Sendable {
         func waitForSpace() async -> Bool {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                 let now: Bool = lock.withLock {
-                    if aborted || buffer.count < capacity { return true }
+                    if aborted || hasSpace { return true }
                     producer = c
                     return false
                 }
@@ -219,9 +234,10 @@ public struct PlaybackSocket: Sendable {
                         if aborted { return .end }
                         if !buffer.isEmpty {
                             let e = buffer.removeFirst()
-                            let p = buffer.count < capacity ? producer : nil
+                            bytes -= e.bytes
+                            let p = hasSpace ? producer : nil
                             if p != nil { producer = nil }
-                            return .value(e, p)
+                            return .value(e.event, p)
                         }
                         if ended { return .end }
                         consumer = c
@@ -301,13 +317,13 @@ public struct PlaybackSocket: Sendable {
         case .playing, .segment: state.received = true
         default: break
         }
-        pump.push(.note(note))
+        pump.push(.note(note), bytes: text.utf8.count)
     }
 
     private static func deliver(data: Data, to pump: Pump, state: AttemptState) {
         guard let frame = PlaybackFrameParser.parse(data) else { return }
         state.received = true
-        pump.push(.frame(frame))
+        pump.push(.frame(frame), bytes: data.count)
     }
 
     /// A ping every `pingInterval`; returns true when one stays unanswered for `pongDeadline` of waiting, false
@@ -347,7 +363,8 @@ public struct PlaybackSocket: Sendable {
                 liveness: state.liveness)
         } catch {
             // Only the hello can end the retries here: a wrong answer to it is never retried (AC-029). A rejected
-            // upgrade (403 before accept, W-008) or no answer at all is tried again.
+            // upgrade (403 before accept, W-008), no answer at all, or a listener that is gone or not yet the
+            // recorded backend (a restart; nothing was sent) is tried again.
             return Outcome(closeCode: nil, receivedSegment: false,
                            impostor: (error as? VerifiedConnectionError)?.isFinal ?? false)
         }

@@ -25,6 +25,9 @@ public final class PlaybackController {
         var error: String?
         var reopenedAt: Double?
         var seeking = false
+        var queued: (busy: Int, limit: Int)?
+        /// An earlier session of this camera made a picture.
+        var madePicture = false
 
         init(channel: String) { self.channel = channel }
     }
@@ -72,7 +75,7 @@ public final class PlaybackController {
 
     /// Every pane goes to `epoch`, keeping play or pause. A pane already holding it is left alone.
     public func seek(to epoch: Double) {
-        guard !closed, epoch.isFinite else { return }
+        guard !closed, PlaybackFrameParser.isUsableTime(epoch) else { return }
         clock.seek(epoch)
         seekTarget = epoch
         let needing = Set(SeekPlanner.panesNeedingSession(panes.map(buffer), target: epoch))
@@ -101,9 +104,12 @@ public final class PlaybackController {
         clock.pause()
     }
 
-    public func setSpeed(_ speed: Double) {
-        guard speed.isFinite, speed > 0 else { return }
+    /// False, and nothing changes, above what the recorder's budget allows for this many panes (web: _pickSpeed).
+    @discardableResult
+    public func setSpeed(_ speed: Double) -> Bool {
+        guard speed > 0, let most = Double(FeedPlan.maxSpeedFor(panes: panes.count)), speed <= most else { return false }
         clock.setSpeed(speed)   // each pane's feed follows on the next tick
+        return true
     }
 
     /// One frame of the focus pane on or back; every pane then shows its frame for that instant.
@@ -164,6 +170,11 @@ public final class PlaybackController {
         panes.indices.contains(pane) ? panes[pane].finish : nil
     }
 
+    /// Set while the server has the pane waiting for one of its playback sessions (W-003).
+    public func paneQueued(pane: Int) -> (busy: Int, limit: Int)? {
+        panes.indices.contains(pane) ? panes[pane].queued : nil
+    }
+
     /// The server's error message.
     public func paneError(pane: Int) -> String? {
         panes.indices.contains(pane) ? panes[pane].error : nil
@@ -210,12 +221,14 @@ public final class PlaybackController {
 
     private func open(_ index: Int, at epoch: Double) {
         let pane = panes[index]
+        if pane.session?.worker.madePicture == true { pane.madePicture = true }
         pane.session?.close()
         pane.finish = nil
         pane.error = nil
+        pane.queued = nil
         let speed = feedSpeed
         let connection = connector(pane.channel, SeekPlanner.startString(epoch), speed)
-        let session = PaneSession(connection: connection, pane: index, scale: speed)
+        let session = PaneSession(connection: connection, pane: index, scale: speed, madePicture: pane.madePicture)
         pane.session = session
         // Read as events arrive, paused or not: the feed is held by command, and a socket left unread would
         // stop answering the server's pings.
@@ -233,7 +246,7 @@ public final class PlaybackController {
         guard pane.session === session else { return }   // replaced meanwhile
         switch event {
         case .attempt:
-            break
+            pane.queued = nil
         case .note(let note):
             handle(note, pane, session)
         case .frame(let frame):
@@ -241,6 +254,7 @@ public final class PlaybackController {
             bound(session)
         case .finished(let disposition, _):
             session.ended = true
+            pane.queued = nil
             if disposition != .feedEnded { pane.finish = disposition }
         }
     }
@@ -248,9 +262,11 @@ public final class PlaybackController {
     private func handle(_ note: PlaybackNote, _ pane: Pane, _ session: PaneSession) {
         switch note {
         case .playing(let segment):
+            pane.queued = nil
             if let scale = segment.scale { session.feed.scale = scale }
             apply(segment, session)
         case .segment(let segment):
+            pane.queued = nil
             apply(segment, session)
         case .feed(let scale, _, let refused):
             if refused == "hold" {
@@ -261,9 +277,10 @@ public final class PlaybackController {
                 session.feed.scale = scale
             }
         case .error(let message):
+            pane.queued = nil
             pane.error = message.isEmpty ? "Playback failed" : message
-        case .queued:
-            break
+        case .queued(let busy, let limit):
+            pane.queued = (busy, limit)
         }
     }
 
@@ -345,6 +362,12 @@ public final class PlaybackController {
     /// Hands the decoder its next batch: everything up to the frame for T (the pre-roll included), then a little
     /// ahead. Going back past the decoded frames, or far forward, restarts at the keyframe before T.
     private func decode(_ index: Int, _ session: PaneSession, _ time: Double) {
+        let history = session.history
+        let at = MasterClock.shownIndex(history.times, time)
+        // What was tried for another frame says nothing about this one. Checked while the worker is busy too, or a
+        // seek made then would leave the record behind and the frame it names blank for good.
+        if at >= 0, session.restartedFor != history.times[at] { session.restartedFor = nil }
+        if at >= 0, session.undecodable != history.times[at] { session.undecodable = nil }
         let worker = session.worker
         guard !worker.isBusy else { return }
         if worker.hasGivenUp {
@@ -352,11 +375,9 @@ public final class PlaybackController {
             session.close()
             return
         }
-        let history = session.history
         session.cursor = max(session.cursor, history.base)
         var restart = false
 
-        let at = MasterClock.shownIndex(history.times, time)
         if at >= 0 {
             let wanted = history.times[at]
             let wantedIndex = history.indexes[at]
