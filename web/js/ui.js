@@ -331,11 +331,14 @@ export function bookmarkDialog({ subtitle = '', initial = null } = {}) {
   });
 }
 
-// Keyboard shortcuts reference (redesign v2) — the real bindings from live.js's key() and playback.js's
-// _key(), copied here by hand rather than generated from them, so this is a snapshot of what's documented
-// (and README.md's own table), not a live introspection of whichever handler happens to be bound. Keep the
-// three in sync if a binding changes.
+// Keyboard shortcuts reference (redesign v2). A hand-kept copy of the bindings, not read from the handlers, so change
+// it (and README.md's tables) with them: main.js ("?"), live.js key(), playback.js _key(), the export trim handles
+// there, timeline.js _keys(), events.js ("/"), enhancePopup.js and tvnav.js.
 const SHORTCUT_GROUPS = [
+  { title: 'Any screen', rows: [
+    [['?'], 'Show or close this list'],
+    [['Esc'], 'Close a dialog or panel'],
+  ] },
   { title: 'Live view — grid', rows: [
     [['1', '–', '9'], 'Open that camera'],
     [['←', '→'], 'Previous / next page'],
@@ -368,9 +371,36 @@ const SHORTCUT_GROUPS = [
     [['L'], 'Bookmarks list'],
     [['F'], 'Full screen'],
   ] },
+  { title: 'Playback timeline (click it or Tab to it)', rows: [
+    [['←', '→'], 'Move the playhead'],
+    [['Shift', '←', '→'], 'Move it ten times as far'],
+    [['Page Up', 'Page Down'], 'Back / forward half the view'],
+    [['+', '–'], 'Zoom in / out'],
+  ] },
+  { title: 'Export trim handle (Tab to it)', rows: [
+    [['←', '→'], 'Nudge by 1 s'],
+    [['Shift', '←', '→'], 'Nudge by 10 s'],
+  ] },
+  { title: 'Events', rows: [
+    [['/'], 'Search events'],
+    [['Enter', 'Space'], 'Preview the selected event'],
+  ] },
+  { title: 'Frame enhancer', rows: [
+    [['Space', 'Enter'], 'Select or unselect the focused frame'],
+    [['←', '→'], 'Previous / next frame, or move the compare split'],
+    [['←', '→', '↑', '↓'], 'Move the region or plate box'],
+    [['[', ']'], 'Rotate the plate box'],
+    [['0'], 'Set the plate box level'],
+    [['Enter'], 'Read the text in the plate box'],
+  ] },
+  { title: 'TV mode', rows: [
+    [['←', '↑', '↓', '→'], 'Move between cameras and buttons'],
+    [['Back'], 'Camera to grid, grid to Overview'],
+    [['Play/Pause'], 'Overview or camera grid'],
+  ] },
 ];
 
-/** The "?" overlay — a read-only reference for Live and Playback shortcuts. No return value; just
+/** The "?" overlay — a read-only reference for the keyboard shortcuts. No return value; just
  * shows until Escape, an outside click, or the close button. */
 export function shortcutsDialog() {
   const root = modalRoot();
@@ -378,7 +408,7 @@ export function shortcutsDialog() {
     `<div class="shortcuts-row">${keys.map((k) => `<kbd class="key">${esc(k)}</kbd>`).join('')}<span class="shortcuts-label">${esc(label)}</span></div>`).join('')}</div>`;
   root.innerHTML = `<div class="scrim"><div class="dialog shortcuts-dialog" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
     <div class="row" style="justify-content:space-between;margin-bottom:4px"><h3 style="margin:0">${icon('layout')} Keyboard shortcuts</h3><button class="btn icon ghost" data-x="1" aria-label="Close">${icon('close')}</button></div>
-    <p>Works on any Live or Playback screen.</p>
+    <p>? opens this list on any screen. The other keys work on the screen or control named above them.</p>
     <div class="shortcuts-grid">${SHORTCUT_GROUPS.map(group).join('')}</div>
     <p class="hint" style="margin:10px 0 0">On the Overview (Channel-zero), B bookmarks every camera at once.</p>
   </div></div>`;

@@ -21,6 +21,9 @@ const TABS = [
 ];
 // Without admin rights (sign-in on, viewer/operator/device): only what belongs to this browser.
 const DEVICE_TABS = [['device', 'This device', 'monitor']];
+// The starting presets the server accepts (settings.py Display.enhance_default_preset): Night IR clarity is a live
+// preset only, and Custom is whatever was last saved.
+const START_PRESETS = ['off', 'night', 'haze', 'sharpen', 'wdr', 'retinex', 'rainsnow'];
 const ENHANCE_MODES = [['auto', 'Auto'], ['face', 'Face priority'], ['plate', 'Plate & text'], ['general', 'General']];
 const HOST_RE = /^[A-Za-z0-9._-]+$/;
 const DEFAULT_CHANNEL_ZERO_PATH = '/Streaming/Channels/1';   // mirrors app/settings.py's DEFAULT_CHANNEL_ZERO_PATH
@@ -249,7 +252,7 @@ export class SettingsView {
       return `<tr class="${c.enabled ? '' : 'off'}" data-row="${c.id}">
         <td style="width:1%;white-space:nowrap"><label class="switch"><input type="checkbox" data-b="ch.${c.id}.enabled" data-t="bool" ${c.enabled ? 'checked' : ''} aria-label="Show ${esc(c.name)}"><span></span></label></td>
         <td class="num"><input type="number" min="1" max="999" data-b="ch.${c.id}.channel" data-t="int" value="${c.channel}" aria-label="DVR channel number">${this.fieldErr(`ch.${c.id}.channel`)}</td>
-        <td><input type="text" data-b="ch.${c.id}.name" value="${esc(c.name)}" placeholder="Camera ${c.channel}" aria-label="Name" maxlength="60">${this.fieldErr(`ch.${c.id}.name`)}</td>
+        <td><input type="text" data-b="ch.${c.id}.name" value="${esc(c.name)}" placeholder="Camera ${c.channel}" aria-label="Name" maxlength="40">${this.fieldErr(`ch.${c.id}.name`)}</td>
         <td class="fps"><input type="text" data-b="ch.${c.id}.sub_fps" data-t="fps" value="${fpsText(c.sub_fps)}" placeholder="auto" aria-label="SD frame rate" inputmode="decimal">${this.fieldErr(`ch.${c.id}.sub_fps`)}</td>
         <td class="fps"><input type="text" data-b="ch.${c.id}.main_fps" data-t="fps" value="${fpsText(c.main_fps)}" placeholder="auto" aria-label="HD frame rate" inputmode="decimal">${this.fieldErr(`ch.${c.id}.main_fps`)}</td>
         <td class="act">
@@ -315,7 +318,7 @@ export class SettingsView {
       ${this.rangeField('display.controls_autohide_sec', d.controls_autohide_sec, { id: 'f-autohide', label: 'Hide controls after', min: 1, max: 10, step: 0.1, unit: 's', hint: 'Focus, replay and immersive Playback hide after inactivity. Touch screens allow at least 8 seconds; tap the picture to show or hide controls. Desktop playback stays visible while paused.' })}
       ${this.rangeField('display.snapshot_quality', d.snapshot_quality, { id: 'f-snapq', label: 'Snapshot quality', min: 0.5, max: 1, step: 0.01, hint: 'JPEG quality for snapshots. Higher is sharper, and a larger file.' })}
     </div></section>
-    <section class="sgroup"><div class="srows">${this.srow('Keyboard shortcuts', 'Every shortcut, on every screen. Press ? anywhere.', '<button class="btn glass-btn" data-a="keys">Show</button>')}</div></section>`;
+    <section class="sgroup"><div class="srows">${this.srow('Keyboard shortcuts', 'The keys for each screen. Press ? to see the list.', '<button class="btn glass-btn" data-a="keys">Show</button>')}</div></section>`;
   }
 
   /** A labelled range slider bound to `data-b` path `bindPath`, with a live numeric readout — the one
@@ -329,11 +332,11 @@ export class SettingsView {
 
   /** What a non-admin can change: this browser's own options. */
   deviceTab() {
-    return `<header class="pane-head"><h1>This device</h1><p>Options for this browser only. Cameras, layout and everything else are set by an admin.</p></header>
+    return `<header class="pane-head"><h1>This device</h1><p>Options for this browser only. The recorder, cameras and accounts are set by an admin.</p></header>
     <section class="sgroup"><div class="srows">
       ${this.srow('TV mode', 'A remote-friendly layout for watching from across the room — starts on the Overview, keeps the screen awake.', this.switchHTML('', this.ctx.tvMode(), 'TV mode', 'f-tv'))}
       ${this.ctx.tvMode() ? this.srow('TV appearance', 'This TV only. Dark keeps the room dim and the picture the brightest thing on screen.', `<div class="seg" role="group" aria-label="TV appearance">${[['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']].map(([v, l]) => `<button data-tvtheme="${v}" aria-pressed="${this.ctx.tvTheme?.() === v}">${l}</button>`).join('')}</div>`) : ''}
-      ${this.srow('Keyboard shortcuts', 'Every shortcut, on every screen. Press ? anywhere.', '<button class="btn glass-btn" data-a="keys">Show</button>')}
+      ${this.srow('Keyboard shortcuts', 'The keys for each screen. Press ? to see the list.', '<button class="btn glass-btn" data-a="keys">Show</button>')}
     </div></section>${this.ctx.can('operator') ? this.signingKeyHTML() : ''}`;
   }
 
@@ -350,7 +353,7 @@ export class SettingsView {
     return `<header class="pane-head"><h1>Enhancement</h1><p>Where the live filters and the frame enhancer start. Everything stays adjustable each time.</p></header>
     <section class="sgroup"><h2>Live filters</h2><div class="srows">
       ${this.srow('Starting preset', 'For a newly opened tile or Playback pane. Off (recommended) starts every picture untouched.',
-        `<select id="f-enh-preset" data-b="display.enhance_default_preset">${Object.entries(ENHANCE_PRESETS).filter(([k]) => k !== 'custom').map(([k, p]) => `<option value="${k}" ${d.enhance_default_preset === k ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>`)}
+        `<select id="f-enh-preset" data-b="display.enhance_default_preset">${START_PRESETS.map((k) => `<option value="${k}" ${d.enhance_default_preset === k ? 'selected' : ''}>${esc(ENHANCE_PRESETS[k].label)}</option>`).join('')}</select>`)}
     </div></section>
     <section class="sgroup"><h2>Frame enhancer</h2><div class="srows">
       ${this.srow('Starting mode', 'What the enhancer looks for first.', `<div class="seg" role="group" aria-label="Default mode">${ENHANCE_MODES.map(([k, l]) => `<button data-o="enhance_default_mode:${k}" aria-pressed="${d.enhance_default_mode === k}">${l}</button>`).join('')}</div>`)}

@@ -4,11 +4,14 @@ import SentinelCore
 import SwiftUI
 
 public struct ShellView: View {
+    private let context: AppContext
     @Bindable private var router: Router
     @State private var isShowingAccountMenu = false
+    @State private var isShowingExports = false
 
-    public init(router: Router) {
-        self.router = router
+    public init(context: AppContext) {
+        self.context = context
+        router = context.router
     }
 
     public var body: some View {
@@ -32,6 +35,24 @@ public struct ShellView: View {
             .animation(.easeInOut(duration: 0.2), value: router.toastMessage)
         }
         .background(Color.sentinelGraphiteBg)
+        .toolbar {
+            // Exports is a panel, not a destination: it stays reachable from every screen, for operators and admins.
+            if router.capabilities.showExportsButton {
+                ToolbarItem {
+                    Button {
+                        isShowingExports.toggle()
+                    } label: {
+                        Label("Exports", systemImage: "square.and.arrow.down.on.square")
+                    }
+                    .help("Exports")
+                    .accessibilityIdentifier("shell.exports")
+                    .popover(isPresented: $isShowingExports, arrowEdge: .bottom) {
+                        ExportsScreen(context: context)
+                            .frame(width: 420, height: 360)
+                    }
+                }
+            }
+        }
         .confirmationDialog(
             router.pendingPrompt?.title ?? "Discard changes?",
             isPresented: Binding(
@@ -228,6 +249,7 @@ public struct ShellView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("account.\(item.action)")
             }
         }
         .padding(DesignTokens.Spacing.md)
@@ -237,53 +259,13 @@ public struct ShellView: View {
 
     @ViewBuilder
     private var destinationView: some View {
-        switch router.currentRoute {
-        case let .live(cameraID):
-            placeholderPane(
-                title: "Live",
-                subtitle: cameraID.map { "Camera \($0)" } ?? "Live grid ready",
-                symbol: "video.fill"
-            )
-        case let .playback(cameraID, epochSeconds):
-            let detail: String = {
-                if let cameraID, let epochSeconds {
-                    return "Camera \(cameraID) @ \(epochSeconds)"
-                }
-                if let cameraID {
-                    return "Camera \(cameraID)"
-                }
-                return "Multi-camera playback ready"
-            }()
-            placeholderPane(title: "Playback", subtitle: detail, symbol: "clock.arrow.circlepath")
-        case .events:
-            placeholderPane(title: "Events", subtitle: "Event search & bookmarks ready", symbol: "bell.badge")
-        case let .settings(tab):
-            placeholderPane(
-                title: "Settings",
-                subtitle: tab.map { "Tab: \($0.rawValue)" } ?? "Settings ready",
-                symbol: "gearshape"
-            )
-        case .account:
-            placeholderPane(title: "Account", subtitle: "Account preferences ready", symbol: "person.circle")
+        switch router.currentDestination {
+        case .live: LiveScreen(context: context)
+        case .playback: PlaybackScreen(context: context)
+        case .events: EventsScreen(context: context)
+        case .settings: SettingsScreen(context: context)
+        case .account: AccountScreen(context: context)
         }
-    }
-
-    private func placeholderPane(title: String, subtitle: String, symbol: String) -> some View {
-        GlassSurface(name: "pane-\(title.lowercased())", cornerRadius: DesignTokens.Radius.lg) {
-            VStack(spacing: DesignTokens.Spacing.sm) {
-                Image(systemName: symbol)
-                    .font(.system(size: 32, weight: .regular))
-                    .foregroundStyle(Color.sentinelAccentBlueText)
-                Text(title)
-                    .font(.system(size: DesignTokens.Typography.title, weight: .semibold))
-                    .foregroundStyle(Color.sentinelTextPrimary)
-                Text(subtitle)
-                    .font(.system(size: DesignTokens.Typography.body))
-                    .foregroundStyle(Color.sentinelTextMuted)
-            }
-            .padding(DesignTokens.Spacing.xl)
-        }
-        .accessibilityIdentifier("pane.\(title.lowercased())")
     }
 
     private func toastOverlay(_ message: String) -> some View {

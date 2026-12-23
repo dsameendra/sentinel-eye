@@ -293,7 +293,9 @@ feed's speed, so the feed starts as fast as the recorder's budget allows for thi
 four; stepped down at once if the recorder answers 453) and drops to twice the playing speed once comfortably
 ahead. What arrives is kept encoded (~5 KB a frame): up to ~14 s of playing time ahead of `T` — then the recorder's
 feed is paused (RTSP PAUSE, kept alive, resumed with `PLAY npt=now-`: real back-pressure, nothing is ever dropped;
-a consumer that stops reading for 5 s gets its feed paused for it) — and a minute behind it for stepping back. Only
+a consumer that stops reading for 5 s gets its feed paused for it) — and a minute behind it for stepping back (at most 48 MB). The 48 MB limit that pauses the feed counts only the
+bytes ahead of `T`, so footage kept behind it cannot stall high-bitrate panes. A pane whose recording the browser
+cannot decode closes its recorder session and stores nothing more. Only
 a few frames around `T` are decoded at once (6–48 ahead by speed, 12 behind); open `VideoFrame`s stay around 20 a
 pane. All panes in a recording gap: `T` jumps to the first footage after it. A pane whose labels are approximate
 (`anchor`, 2.4) is placed on the clock by those labels — it can be up to a keyframe interval off the others, and its
@@ -698,6 +700,9 @@ their own bookmarks (matched by account id, `author_user_id`) and admins anyone'
 ids were recorded are admin-only; sign-in off allows everything as before. Bookmarks on the exported cameras inside
 an export's range go into its signed manifest (10). Incidents and live sync are not built.
 
+The web app offers only what the server will allow: Events shows Delete bookmark to the author or an admin, and a
+viewer's Live layout, camera order and quality are kept in that browser (they are not sent to `PUT /api/display`).
+
 ---
 
 ## 10. Export — recommended option and the full menu
@@ -807,7 +812,8 @@ declined by you** — this is a local-network, single-operator deployment, so th
 as specified. **Later, accounts and an audit log were added as an opt-in feature that is off by default**
 (`docs/superpowers/specs/2026-09-28-authentication-design.md`, README "Sign-in"): with no accounts the app
 behaves exactly as the single-operator deployment above, and bookmarks/exports keep the "Operator"
-placeholder; once sign-in is on they carry the signed-in user's name. HTTPS stays the job of a reverse
+placeholder; once sign-in is on they carry the signed-in user's name. The web app assumes no role: if it cannot ask
+the server who is signed in when it starts, it shows "Can't reach the server" with a Retry button and opens no view. HTTPS stays the job of a reverse
 proxy in front, and live sync is still not built. **M6's ML-enhancement half is
 now also built, out of the original order** (section 7.8 — Real-ESRGAN + GFPGAN, optional multi-frame
 align/fuse, optional on-demand OCR, launched from a paused Playback frame): every output is watermarked
@@ -847,6 +853,12 @@ SHA-256 in `run.sh` and the Dockerfile; logs keep one older generation past 10 M
 ## Note: ffmpeg/ffprobe path overrides
 
 `SENTINEL_FFMPEG` and `SENTINEL_FFPROBE` (absolute paths, read by `app/binpath.py`) choose the ffmpeg and ffprobe the backend spawns; unset, the bare names resolve from `PATH` exactly as before. When `SENTINEL_FFMPEG` is set, the generated go2rtc config gains an `ffmpeg: bin:` block. An invalid value exits at import. Used by the macOS app to run its bundled binaries. Set both variables together; the paths must not contain whitespace. `SENTINEL_GO2RTC` (same rules) chooses the go2rtc binary (default `bin/go2rtc`). `SENTINEL_WEBRTC_BIND` (an IPv4 literal; invalid values exit at import without echoing the value) sets the address of go2rtc's WebRTC `listen` (default all interfaces, `:port`); the macOS app uses `127.0.0.1` unless LAN access is on. The generated go2rtc config always sets `webrtc.ice_servers: []` to disable STUN so go2rtc makes no off-LAN requests (H-13 / AC-031).
+## Note: go2rtc stream sources (every install)
+
+For an unencrypted recorder, `go2rtc.source_for` builds each `_main_h264` transcode source from go2rtc's own main stream (`ffmpeg:<channel_id>_main#video=h264<hw>`; with the app secret, the internal stream name), never from the recorder URL. go2rtc starts ffmpeg with that string on its command line, so the recorder password is not in `ps`, and `_main` and `_main_h264` share one recorder session (`docs/mac/SPEC.md` SEC-d). Encrypted `exec:` sources do not carry credentials and are not chained.
+
+go2rtc splits an `exec:` source on whitespace, so `app/go2rtc.py` wraps a path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes; space-free strings are unchanged. A path containing `"`, a newline, `#`, `{` or `}`, or that is not valid UTF-8, cannot be passed (go2rtc cuts sources at `#` and `{output}` is its template): the encrypted channels' streams are left out, and each go2rtc start prints one line saying encrypted live view is off, without the path (`docs/mac/SPEC.md` H-4, AC-004).
+
 ## App secret (macOS app)
 
 `app/appsecret.py` handles `SENTINEL_APP_SECRET`, which only the macOS app sets (see `docs/mac/SPEC.md` SEC-a, SEC-b).
@@ -855,13 +867,45 @@ presented value in constant time, and `go2rtc_credentials()` derives the go2rtc 
 HMAC-SHA256 over fixed labels. It is unset under `run.sh` and Docker, so nothing changes there. An empty value (`SENTINEL_APP_SECRET=` with nothing), one shorter than 32 characters, or one with any character outside `A-Z a-z 0-9 - _` stops the backend at start-up. So does `SENTINEL_APP_MODE` set without a secret (that variable is not secret and is not removed).
 
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`. From U-98 the proof (label `sentinel-eye/app-hello/v2`) is bound to the connection: it covers this connection's server and client IP and port as the backend sees them, so a relay between app and backend cannot forge one the app accepts. The route also answers `400` for any proxy header (`Forwarded`, `X-Forwarded-*`, `Via`, ...) or a missing endpoint (ports are 1-65535; port 0 is refused). The Mac bundle starts the backend with `mac/SentinelEye/Resources/serve.py` (explicit `--bind` sockets, never `0.0.0.0`, `proxy_headers=False`); `run.sh` and Docker keep the uvicorn CLI unchanged.
-With the secret set, `app/go2rtc.py` wraps an `exec:` path (Python, `hikrelay.py`, settings file) that contains whitespace in double quotes, because go2rtc splits the source on whitespace and the app's data dir is under `Application Support`. A path containing `"`, a newline, `#`, `{` or `}`, or that is not valid UTF-8, cannot be passed (go2rtc cuts sources at `#` and `{output}` is its template): that channel's streams are left out and nothing logs the path. With the secret unset the strings are unchanged.
 With the secret set, `app/go2rtc.py` also configures go2rtc's API on a fresh owner-only (`0700`) Unix socket (refusing paths over 103 bytes without logging them) with derived credentials, `local_auth: true`, and `allow_paths: ["/api/streams", "/api/ws"]`; selects a random loopback RTSP port outside `FORBIDDEN_PORTS` and verifies ownership via `lsof` (killing and respawning up to 5 attempts if squatted); spawns go2rtc with `umask 0077`; restricts WebRTC candidates and filters to loopback unless `lan_state(WEBRTC_HOST)` is true (RFC 1918 IPv4 literal present on a local interface); and translates stream and preload names via `appsecret.internal_stream_name` (32 lowercase hex HMAC-SHA256, label `sentinel-eye/go2rtc-stream/v1`, shared vectors `tools/vectors/go2rtc_streams.json`). With the secret unset, config rendering and spawning are unchanged.
-With the secret set, backend go2rtc calls (`Go2rtc._get`, `Go2rtc.status`, and `ws_proxy` in `app/server.py`) dial the Unix socket with HTTP Basic auth (`sentinel:<derived>`), invert internal stream names back to public names in `status()` (omitting unknown names), and filter client-to-upstream `/ws` signalling: strict JSON parsing rejects duplicate keys in any case, extra keys, non-string fields, non-object roots, and invalid JSON with close code `1008`; binary frames and disallowed types are dropped without closing (logged at most once per connection, no payload); only `mse` is forwarded when `lan_state(WEBRTC_HOST)` is false; when true, `webrtc/offer` strips all `a=candidate:` lines (preserving line endings and `a=end-of-candidates`) and `webrtc/candidate` permits only UDP `typ host` candidates matching the connected peer IP (excluding loopback/unspecified) or a `.local` mDNS hostname. Forwarded messages are re-serialised canonically (`json.dumps`). With the secret unset, TCP calls and `/ws` forwarding are unchanged.
-
-With the secret set, `go2rtc.source_for` chains unencrypted `_main_h264` transcode sources from the internal main stream name (`ffmpeg:<internal_main>#video=h264<hw>`) so DVR credentials, derived passwords, and the app secret never appear in ffmpeg's argv (`docs/mac/SPEC.md` SEC-d, AC-016). Encrypted `exec:` sources stay unchanged. With the secret unset, `_main_h264` stays byte-identical to the direct RTSP `ffmpeg:` URL.
+With the secret set, backend go2rtc calls (`Go2rtc._get`, `Go2rtc.status`, and `ws_proxy` in `app/server.py`) dial the Unix socket with HTTP Basic auth (`sentinel:<derived>`), invert internal stream names back to public names in `status()` (omitting unknown names), and filter client-to-upstream `/ws` signalling: strict JSON parsing rejects duplicate keys in any case, extra keys, non-string fields, non-object roots, and invalid JSON with close code `1008`; binary frames and disallowed types are dropped without closing (logged at most once per connection, no payload); only `mse` is forwarded when `lan_state(WEBRTC_HOST)` is false; when true, `webrtc/offer` strips all `a=candidate:` lines (preserving line endings and `a=end-of-candidates`) and `webrtc/candidate` permits only UDP `typ host` candidates matching the connected peer IP (excluding loopback/unspecified) or a `.local` mDNS hostname. Forwarded messages are re-serialised canonically (`json.dumps`). With the secret unset, go2rtc is reached over TCP and `/ws` applies the filter below (*Live signalling filter*).
 
 `GET /api/app/hello?n=<nonce>&p=<http|ws>` exists only when the secret is set (the macOS app's mutual-authentication handshake, `docs/mac/SPEC.md` D-18). It is public, answers `200 {"proof", "purpose"}` with `Cache-Control: no-store` for a canonical 43-character base64url nonce (32 bytes) and `p` of `http` or `ws`, and `400` with no proof for anything else. Unset, the path is an unknown `/api/` path as before. Shared vectors: `tools/vectors/hello.json`.
 
 With the secret set and no accounts yet, only a request carrying a matching `X-Sentinel-App` header (exactly one copy, no proxy headers) is the admin; every other request is signed out. Trusted-network (`bypass_cidrs`) entries are ignored for loopback peers. Once accounts exist, sign-in works as usual and the header changes nothing. Unset, none of this applies.
-When the secret is set, the interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off and answer 404 to everyone. With it unset they are served as before.
+The interactive API docs are closed on every install; see *API docs closed* below.
+
+## Live signalling filter (every install)
+
+The `/ws` proxy in `app/server.py` never forwards a client's raw text to go2rtc, with or without
+`SENTINEL_APP_SECRET` (`docs/mac/SPEC.md` H-14, AC-040). A message must be a JSON object with `type` and optionally a
+string `value`, with no other or duplicate key in any case; anything else closes the socket with `1008`, and so does
+one over 64 KiB. Only `mse`, `webrtc/offer` and `webrtc/candidate` are forwarded, re-serialised; other types and
+binary frames are dropped and the socket stays open. Offers lose every `a=candidate` line. A candidate is forwarded
+only if it is a UDP `typ host` one for the socket's peer IP (never loopback) or a `.local` name (which go2rtc still
+resolves on the LAN), optionally followed
+by the `generation`, `ufrag`, `network-id` or `network-cost` attributes browsers add. No forwarded address is used: uvicorn's defaults
+(`run.sh`, Docker) take a loopback peer's address from `X-Forwarded-For`, so when that header is present only
+`.local` candidates are forwarded. Docker needs no mode switch: the rule is the same there, where the peer may be the bridge gateway and
+a phone sends a `.local` name. With the secret set and LAN access off, only `mse` is forwarded.
+
+## Settings redaction for non-admins
+
+`GET /api/settings` gives viewers and operators (signed in or through a trusted network) only `channel_zero` and
+`configured` for the connection, and returns each channel's `sub_path`, `main_path` and `playback_path` as `""`,
+because a free-form path can carry a token (`docs/mac/PARITY.md` B-009). Admins, including a no-accounts install, get
+the saved values. Only the response is changed, never the stored settings.
+
+Error text from the recorder side can name the same things, so `app/server.py` hides it from non-admins on every
+surface that carries it: `error` frames on `/ws` (a leading `mse:` / `webrtc/offer:` stays, because the web player
+matches it, as does "codecs not matched"; everything else becomes "stream unreachable", which the live tile shows as
+"Can't reach the camera"), `error` on `/api/playback/ws`, the thumbnail `503` and an export job's
+`error`. A message reaches them only when the whole of it is one of the app's own sentences (recorder lockout, too
+many cameras at this speed, all playback sessions busy, and the fixed thumbnail and export reasons; `_SAFE_ERRORS`).
+A new sentence is hidden until it is added there. Admins, and an install with sign-in off, see errors as before.
+
+## API docs closed
+
+`app/server.py` builds FastAPI with `docs_url`, `redoc_url` and `openapi_url` all `None` on every install (`run.sh`,
+Docker and the macOS app; `docs/mac/SPEC.md` H-5, AC-005). `/docs`, `/redoc` and `/openapi.json` answer 404 to anyone
+signed in, including a no-accounts admin; a signed-out caller gets the sign-in gate's usual answer.

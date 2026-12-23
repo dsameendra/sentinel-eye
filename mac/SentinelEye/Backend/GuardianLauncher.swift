@@ -58,6 +58,9 @@ final class GuardianLauncher: @unchecked Sendable {
     func prepareSymlinks(config: GuardianLaunchConfig, spec: GuardianLaunchSpec) throws {
         try createOrReplaceSymlink(at: spec.ffmpegSymlinkPath, target: config.bundleFFmpegPath)
         try createOrReplaceSymlink(at: spec.ffprobeSymlinkPath, target: config.bundleFFprobePath)
+        if let link = spec.go2rtcSymlinkPath {
+            try createOrReplaceSymlink(at: link, target: config.go2rtcPath)
+        }
     }
 
     func spawn(

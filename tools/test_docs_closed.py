@@ -1,5 +1,5 @@
 """H-5, secret-gated (U-10, AC-005): /docs, /redoc and /openapi.json are closed (404 to everyone) when the Mac app's
-SENTINEL_APP_SECRET is set, and served exactly as before when it is not. Offline: no recorder, scratch data dirs.
+SENTINEL_APP_SECRET is set, and (U-88, Q-16) also when it is not. Offline: no recorder, scratch data dirs.
 
 appsecret reads (and pops) the environment at import, and FastAPI(...) is built when `server` is imported, so each
 case runs `import server` in a child interpreter with its own env and scratch SENTINEL_DATA.
@@ -142,22 +142,27 @@ def run_child(secret_set):
 
 
 def main():
-    # ---------------------------------------------------------------- secret unset: exactly as today
+    # ---------------------------------------------------------------- secret unset: closed too (U-88)
     u = run_child(False)
     check("unset: child built the app", u is not None)
     if u:
         check("unset: appsecret is disabled", u["enabled"] is False)
-        check("unset: FastAPI keeps its docs URLs (docs, redoc, openapi)",
-              (u["docs_url"], u["redoc_url"], u["openapi_url"]) == ("/docs", "/redoc", "/openapi.json"))
+        check("unset: FastAPI built with docs_url, redoc_url and openapi_url all None",
+              (u["docs_url"], u["redoc_url"], u["openapi_url"]) == (None, None, None),
+              {k: u[k] for k in ("docs_url", "redoc_url", "openapi_url")})
         for p in PATHS:
-            check(f"unset, no accounts: {p} is served (200)", u[f"noacct+nohdr {p}"]["status"] == 200, u[f"noacct+nohdr {p}"])
+            r = u[f"noacct+nohdr {p}"]
+            check(f"unset, no accounts: {p} -> 404, no schema", r["status"] == 404 and not r["paths"] and not r["openapi"], r)
             check(f"unset, accounts, signed out: {p} -> 302 /login?next=",
                   u[f"anon {p}"]["status"] == 302 and u[f"anon {p}"]["location"] == "/login?next=" + p.replace("/", "%2F"), u[f"anon {p}"])
             for who in ("vic", "opal", "ada"):
-                check(f"unset, {who}: {p} is served (200)", u[f"{who} {p}"]["status"] == 200, u[f"{who} {p}"])
-            check(f"unset, trusted-network bypass: {p} is served (200)", u[f"bypass {p}"]["status"] == 200, u[f"bypass {p}"])
-        check("unset: /openapi.json carries the schema (paths)", u["noacct+nohdr /openapi.json"]["paths"])
-        check("unset: /docs/oauth2-redirect still served (today's behaviour)", u["vic+header+extra /docs/oauth2-redirect"]["status"] == 200,
+                r = u[f"{who} {p}"]
+                check(f"unset, {who}: {p} -> 404, no schema", r["status"] == 404 and not r["paths"] and not r["openapi"], r)
+            r = u[f"bypass {p}"]
+            check(f"unset, trusted-network bypass: {p} -> 404, no schema",
+                  r["status"] == 404 and not r["paths"] and not r["openapi"], r)
+        check("unset: /openapi.json does not carry the schema (paths)", not u["noacct+nohdr /openapi.json"]["paths"])
+        check("unset: /docs/oauth2-redirect is not served (404)", u["vic+header+extra /docs/oauth2-redirect"]["status"] == 404,
               u["vic+header+extra /docs/oauth2-redirect"])
         check("unset: rest of the API unaffected", u["noacct+header /api/status"]["status"] == 200
               and u["ada /api/settings"]["status"] == 200 and u["anon /api/settings"]["status"] == 401)

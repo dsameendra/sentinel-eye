@@ -61,8 +61,7 @@ final class PlaybackSoakTests: XCTestCase {
         let producerQueue = DispatchQueue(label: "test.soak.producers", attributes: .concurrent)
         let decoderQueue = DispatchQueue(label: "test.soak.decoders", attributes: .concurrent)
 
-        let producersFinished = NSLock()
-        var doneFlags = Array(repeating: false, count: paneCount)
+        let doneFlags = DoneFlags(count: paneCount)
 
         // Start background fake decoders per pane (off the main queue).
         for paneID in 0..<paneCount {
@@ -75,9 +74,7 @@ final class PlaybackSoakTests: XCTestCase {
                         decoder.decode(frame: frame, into: store)
                         continue
                     }
-                    producersFinished.lock()
-                    let producerDone = doneFlags[paneID]
-                    producersFinished.unlock()
+                    let producerDone = doneFlags.isDone(paneID)
                     if producerDone && store.encodedCount == 0 {
                         break
                     }
@@ -103,9 +100,7 @@ final class PlaybackSoakTests: XCTestCase {
                     store.enqueue(frame)
                     Thread.sleep(forTimeInterval: 0.040)
                 }
-                producersFinished.lock()
-                doneFlags[paneID] = true
-                producersFinished.unlock()
+                doneFlags.setDone(paneID)
                 producerGroup.leave()
             }
         }
@@ -139,4 +134,13 @@ final class PlaybackSoakTests: XCTestCase {
             XCTAssertNotNil(tick.selectedFrames[paneID] ?? nil, "display link must select a frame for pane \(paneID)")
         }
     }
+}
+
+/// Per-pane "producer finished" flags shared between queues (Swift 6.2 rejects a captured `var`).
+private final class DoneFlags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flags: [Bool]
+    init(count: Int) { flags = Array(repeating: false, count: count) }
+    func isDone(_ pane: Int) -> Bool { lock.withLock { flags[pane] } }
+    func setDone(_ pane: Int) { lock.withLock { flags[pane] = true } }
 }

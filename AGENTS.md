@@ -89,12 +89,19 @@ Also run the suites for the area you touched. None of them needs a recorder:
 | Codec strings | `node tools/test_codecs.mjs` |
 | Skip empty / previous-next event | `node tools/test_eventspans.mjs` |
 | Playback master clock (frame choice, buffering) | `node tools/test_masterclock.mjs` |
+| Playback player buffer limits | `node tools/test_wcplayer_feed.mjs`, `node tools/test_wcplayer_bounds.mjs` |
+| Playback keys (number-row jumps) | `node tools/test_playback_keys.mjs` |
+| App start with the server unreachable (Node 22.15+) | `node tools/test_main_failclosed.mjs` |
+| Shortcut list, permission-aware actions, settings inputs (Node 22.15+) | `node tools/test_web_bfixes.mjs` |
 | Playback feed (hold/resume, in-place speed change) | `.venv/bin/python3 tools/test_playback_feed.py` |
 | Exports panel (queue wording) | `node tools/test_exportjobs.mjs` |
 | Sign-in redirect (`safeNext`) | `node tools/test_safenext.mjs` |
 | Security headers / CSP | `.venv/bin/python3 tools/test_security_headers.py` |
 | Encoder selection | `.venv/bin/python3 tools/test_hwaccel.py` |
 | AI enhancer | `.venv/bin/python3 tools/test_enhance_models.py`, `tools/test_enhance_ai.py` |
+| macOS app (`mac/`) | `bash mac/build/gate.sh <label>` (checksums, Python, Swift package, app unit tests, integration) |
+| macOS app UI | `bash mac/build/ui_tests.sh` (takes over the desktop; runs against `tools/mac_ui_stub.py`) |
+| macOS app start/stop, no orphans | `LIFECYCLE_APP=<built SentinelEye.app> bash mac/build/test_lifecycle.sh` |
 | Docker | `tools/test_docker_image.sh`, `tools/test_docker_compose.sh` |
 
 CI runs every `tools/test_*.py` except `test_m0.py`, and the node suites listed in `.github/workflows/ci.yml`
@@ -208,7 +215,7 @@ user asks.
 - **Events search** pages newest first by `(start_utc, id)`; look forward with `order=asc` (a newest-first
   capped fetch drops the rows nearest a playhead). Keep the response a bare array — timeline, Live, the bell
   and Events all read it.
-- **Shell revision:** currently `adaptive-v36` (kept in sync across `web/sw.js`, `web/css/app.css`,
+- **Shell revision:** currently `adaptive-v41` (kept in sync across `web/sw.js`, `web/css/app.css`,
   `tools/test_shell_update.mjs`, and `README.md`).
 
 ## Commits and pull requests

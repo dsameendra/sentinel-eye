@@ -361,6 +361,7 @@ public struct ResetSignInSheet: View {
             .padding(DesignTokens.Spacing.xl)
             .frame(width: 440)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reset.container")
         .onDisappear {
             newPassword = ""
