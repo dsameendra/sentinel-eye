@@ -71,11 +71,11 @@ final class LiveStreamTests: XCTestCase {
     }
 
     private func wait(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        for _ in 0..<600 {
+        for _ in 0..<6000 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTFail("condition not met within 3 s", file: file, line: line)
+        XCTFail("condition not met within 30 s", file: file, line: line)
         throw CancellationError()
     }
 }

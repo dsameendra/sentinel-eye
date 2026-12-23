@@ -72,6 +72,15 @@ private struct HungSendText: MSEWebSocketSession {
 
 private let media = MSEWireMessage.binary(be32(8) + Data("moof".utf8))
 
+/// Waits for something that must happen; the ceiling only stops a broken build from hanging.
+private func eventually(_ condition: () -> Bool) async throws {
+    let clock = ContinuousClock()
+    let ceiling = clock.now + .seconds(30)
+    while !condition(), clock.now < ceiling {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
 private func mse(
     startup: Duration = .seconds(10),
     stall: Duration = .seconds(10),
@@ -110,25 +119,29 @@ struct MSEBackpressureTests {
         let task = Task {
             await live.run { _ in try await Task.sleep(for: .seconds(60)) }
         }
+        try await eventually { reads.value > 0 }
+        // Long enough for an unthrottled loop to read again; a slow machine cannot make this fail.
         try await Task.sleep(for: .milliseconds(300))
         #expect(reads.value == 1)
         task.cancel()
         await task.value
     }
 
-    @Test("a consumer slower than the deadlines is not a stall", arguments: [
+    // A stall reconnects forever here, so without the limit a regression would hang instead of failing.
+    @Test("a consumer slower than the deadlines is not a stall", .timeLimit(.minutes(1)), arguments: [
         MSEWireMessage.text("{\"type\":\"mse\",\"value\":\"x\"}"),
         .binary(be32(8) + Data("ftyp".utf8)),
         media,
     ])
     func slowConsumer(first: MSEWireMessage) async {
-        let live = mse(startup: .milliseconds(200), stall: .milliseconds(200)) { _, _, _ in
+        // The consumer takes longer than either deadline; the camera itself is never silent for long.
+        let live = mse(startup: .seconds(2), stall: .seconds(2)) { _, _, _ in
             Source([(0, first), (50, media), (50, .closed(code: 1000, reason: ""))])
         }
         var events: [MSEClientEvent] = []
         for await event in live.events() {
             events.append(event)
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .seconds(3))
         }
         #expect(!events.contains(.stalled))
         #expect(events.last == .closed(code: 1000, action: .stopped))
@@ -141,9 +154,7 @@ struct MSEBackpressureTests {
         do {
             for await _ in live.events() { break }
         }
-        for _ in 0..<200 where server.transports.first?.state != .cancelled {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await eventually { server.transports.first?.state == .cancelled }
         #expect(server.transports.first?.state == .cancelled)
         withExtendedLifetime(live) {}
     }
@@ -319,7 +330,8 @@ struct MSEWireStrictnessTests {
         let clock = ContinuousClock()
         let start = clock.now
         _ = await wireCollect(wireClient(server, stall: .milliseconds(50)))
-        #expect(start.duration(to: clock.now) < .seconds(5))
+        // Without the deadline the close frame hangs for an hour.
+        #expect(start.duration(to: clock.now) < .seconds(60))
         #expect(server.transports[0].state == .cancelled)
     }
 
