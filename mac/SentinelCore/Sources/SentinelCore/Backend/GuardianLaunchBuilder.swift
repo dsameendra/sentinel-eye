@@ -67,6 +67,8 @@ public struct GuardianLaunchSpec: Equatable, Sendable {
     public let environment: [String: String]
     public let ffmpegSymlinkPath: String
     public let ffprobeSymlinkPath: String
+    /// Set only when the real path has whitespace, which app/binpath.py refuses.
+    public let go2rtcSymlinkPath: String?
 }
 
 /// Builds the `posix_spawn` argv and allow-listed environment for the guardian
@@ -80,6 +82,7 @@ public enum GuardianLaunchBuilder {
         let symlinkDir = "\(tmpBase)/sentinel-eye-bin"
         let ffmpegSymlink = "\(symlinkDir)/ffmpeg"
         let ffprobeSymlink = "\(symlinkDir)/ffprobe"
+        let go2rtcSymlink = config.go2rtcPath.contains(where: \.isWhitespace) ? "\(symlinkDir)/go2rtc" : nil
 
         let env = BackendEnvironment.make(
             BackendEnvironmentConfig(
@@ -88,7 +91,7 @@ public enum GuardianLaunchBuilder {
                 webrtcBind: config.webrtcBind,
                 ffmpegPath: ffmpegSymlink,
                 ffprobePath: ffprobeSymlink,
-                go2rtcPath: config.go2rtcPath,
+                go2rtcPath: go2rtcSymlink ?? config.go2rtcPath,
                 version: config.version,
                 appSecret: config.appSecret,
                 bundleResourcesBinPath: config.bundleResourcesBinPath,
@@ -129,7 +132,8 @@ public enum GuardianLaunchBuilder {
             arguments: arguments,
             environment: env,
             ffmpegSymlinkPath: ffmpegSymlink,
-            ffprobeSymlinkPath: ffprobeSymlink
+            ffprobeSymlinkPath: ffprobeSymlink,
+            go2rtcSymlinkPath: go2rtcSymlink
         )
     }
 }

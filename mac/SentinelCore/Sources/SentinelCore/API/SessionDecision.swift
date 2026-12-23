@@ -595,6 +595,35 @@ public actor SessionStoreCore {
         return true
     }
 
+    public var cookieHeader: String? {
+        currentToken.map { "\(SessionConstants.sessionCookieName)=\($0.rawValue)" }
+    }
+
+    /// Stores a refreshed cookie only while the session that asked for it is still the current one. Comparing and
+    /// setting the token happen without a suspension in between, so no other answer can slip in.
+    public func applySetCookie(from headers: [String: String], sentCookie: String?) async -> Bool {
+        guard cookieHeader == sentCookie else { return false }
+        return await applySetCookie(from: headers)
+    }
+
+    public enum Invalidation: Equatable, Sendable {
+        case ended
+        /// The answer belongs to a session that has been replaced or ended since.
+        case stale
+        /// The request carried no cookie and there still is none.
+        case noSession
+    }
+
+    /// `handleUnauthorized`, only for the session that `sentCookie` belongs to.
+    public func invalidate(
+        sentCookie: String?,
+        currentRoute: String?,
+        closeAllSockets: @Sendable () async -> Void
+    ) async -> Invalidation {
+        guard cookieHeader == sentCookie else { return .stale }
+        return await handleUnauthorized(currentRoute: currentRoute, closeAllSockets: closeAllSockets) ? .ended : .noSession
+    }
+
     public func clearSession() async {
         currentToken = nil
         try? await keychain.delete(service: policy.service, account: policy.account)

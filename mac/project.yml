@@ -16,6 +16,8 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     ENABLE_APP_SANDBOX: NO
+    # mac/build/ui_tests.sh overrides this, so UI tests run beside the user's own copy, with their own preferences.
+    SENTINEL_BUNDLE_ID: com.sentineleye.app
 targets:
   SentinelEye:
     type: application
@@ -34,7 +36,7 @@ targets:
     info:
       path: SentinelEye/Resources/Info.plist
       properties:
-        CFBundleIdentifier: com.sentineleye.app
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleDisplayName: Sentinel Eye
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
@@ -43,7 +45,7 @@ targets:
         NSLocalNetworkUsageDescription: "Sentinel Eye connects to your Hikvision recorder and cameras on your local network."
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.sentineleye.app
+        PRODUCT_BUNDLE_IDENTIFIER: $(SENTINEL_BUNDLE_ID)
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_HARDENED_RUNTIME: YES
   SentinelEyeTests:
