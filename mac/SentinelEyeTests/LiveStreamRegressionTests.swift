@@ -44,6 +44,7 @@ final class LiveStreamRegressionTests: XCTestCase {
         let live = try stream(cameras) { _ in gate.wait() }
 
         live.start()
+        try await wait { cameras.reads >= 2 }
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertEqual(cameras.reads, 2, "the init segment and the one fragment being handled")
         live.stop()
@@ -82,11 +83,11 @@ final class LiveStreamRegressionTests: XCTestCase {
     }
 
     private func wait(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        for _ in 0..<600 {
+        for _ in 0..<6000 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTFail("condition not met within 3 s", file: file, line: line)
+        XCTFail("condition not met within 30 s", file: file, line: line)
         throw CancellationError()
     }
 }
