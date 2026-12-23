@@ -18,6 +18,8 @@ secrets*.json
 *.sqlite-*
 captures/
 exports/
+# macOS matches names case-insensitively: without this the app's Exports screen sources are ignored too.
+!mac/SentinelEye*/**/Exports/
 # Stray clips anywhere in the tree (camera footage).
 *.mp4
 *.mkv
@@ -65,3 +67,6 @@ mac/SentinelCore/.build/
 # XcodeGen output for the macOS app
 mac/SentinelEye.xcodeproj/
 mac/SentinelEye/Resources/Info.plist
+
+# DerivedData of mac/build/gate.sh and ui_tests.sh
+.dd/

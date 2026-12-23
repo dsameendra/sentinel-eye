@@ -14,8 +14,24 @@ public struct SignInView: View {
     @State private var twoFactorCode: String = ""
     @FocusState private var focusedField: SignInFocusField?
 
-    public init(store: SessionStore) {
+    private let notice: String?
+    private let onReset: (() -> Void)?
+    private let onCancel: (() -> Void)?
+
+    /// - Parameters:
+    ///   - notice: a problem that isn't about the credentials, such as a refused reset.
+    ///   - onReset: starts "Reset sign-in"; nil when this app doesn't own the backend.
+    ///   - onCancel: returns to a trusted-network session; nil when there is none.
+    public init(
+        store: SessionStore,
+        notice: String? = nil,
+        onReset: (() -> Void)? = nil,
+        onCancel: (() -> Void)? = nil
+    ) {
         self.store = store
+        self.notice = notice
+        self.onReset = onReset
+        self.onCancel = onCancel
     }
 
     public var body: some View {
@@ -30,6 +46,11 @@ public struct SignInView: View {
                     banner(text: warning, tint: .sentinelAccentBlueText, icon: "exclamationmark.triangle.fill")
                 }
 
+                if let notice {
+                    banner(text: notice, tint: .sentinelAccentBlueText, icon: "info.circle.fill")
+                        .accessibilityIdentifier("signin.notice")
+                }
+
                 Group {
                     switch store.signInState.step {
                     case .credentials, .signInOff, .authenticated:
@@ -39,6 +60,20 @@ public struct SignInView: View {
                     }
                 }
                 .frame(maxWidth: 380)
+
+                HStack(spacing: DesignTokens.Spacing.md) {
+                    if let onCancel {
+                        Button("Cancel", action: onCancel)
+                            .buttonStyle(SentinelGhostButtonStyle())
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("signin.cancel")
+                    }
+                    if let onReset {
+                        Button("Can't sign in? Reset sign-in…", action: onReset)
+                            .buttonStyle(SentinelGhostButtonStyle())
+                            .accessibilityIdentifier("signin.reset")
+                    }
+                }
             }
             .padding(DesignTokens.Spacing.xl)
         }

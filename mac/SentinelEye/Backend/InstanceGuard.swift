@@ -33,6 +33,10 @@ final class InstanceGuard: ObservableObject {
     private let onStopOwnBackend: (() -> Void)?
 
     private var machine = InstanceGuardStateMachine()
+    private var groupRecordedAt: TimeInterval?
+    /// Longer than guardian.py's own 8 s: an orphaned guardian first ends its group in an orderly way.
+    nonisolated static let orphanTermGraceSeconds: TimeInterval = 10
+    private static let groupRefreshSeconds: TimeInterval = 10
     private var periodicProbeTask: Task<Void, Never>?
 
     init(
@@ -133,7 +137,8 @@ final class InstanceGuard: ObservableObject {
         case .missing:
             return .success(OrphanSweepResult(killed: [], skipped: [], remainingRecords: []))
         case let .ok(records):
-            recorded = deduplicateByPID(records)
+            // Never our own parent: it can't be an orphan of ours, and neither TERM nor KILL may reach it.
+            recorded = deduplicateByPID(records).filter { $0.pid != getppid() }
         case let .error(reason):
             // Preserve the file instead of silently unlinking corrupt/unreadable state.
             Supervisor.appendLogLine("refusing to clear unreadable children state: \(reason)", to: logFilePath)
@@ -141,7 +146,6 @@ final class InstanceGuard: ObservableObject {
         }
 
         let selfPID = getpid()
-        let parentPID = getppid()
         let recordedByPID = Dictionary(recorded.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         let live = ProcessInspector.listLiveProcesses()
         do {
@@ -151,7 +155,7 @@ final class InstanceGuard: ObservableObject {
                 liveProcesses: live,
                 selfPID: selfPID,
                 kill: { pid, sig in
-                    guard pid != parentPID, pid != selfPID, let expected = recordedByPID[pid] else {
+                    guard pid != selfPID, let expected = recordedByPID[pid] else {
                         return
                     }
                     // Re-verify startTime immediately before signaling to narrow PID-reuse TOCTOU.
@@ -162,10 +166,11 @@ final class InstanceGuard: ObservableObject {
                     _ = Darwin.kill(pid, sig)
                 }
             )
-            writeRecordedChildren(result.remainingRecords)
+            // On record until `finishSweep` has seen them gone.
+            writeRecordedChildren(result.killed + result.remainingRecords)
             if !result.killed.isEmpty {
                 let pids = result.killed.map { String($0.pid) }.joined(separator: ", ")
-                Supervisor.appendLogLine("swept orphaned backend process(es): pid=\(pids)", to: logFilePath)
+                Supervisor.appendLogLine("stopping orphaned backend process(es): pid=\(pids)", to: logFilePath)
             }
             return .success(result)
         } catch {
@@ -173,22 +178,67 @@ final class InstanceGuard: ObservableObject {
         }
     }
 
+    /// Waits for the processes the sweep sent TERM and kills the ones that ignore it (AC-106). What survives even that
+    /// is returned and stays on record.
+    func finishSweep(
+        _ sweep: OrphanSweepResult,
+        termGraceSeconds: TimeInterval = InstanceGuard.orphanTermGraceSeconds
+    ) async -> [ChildProcessIdentity] {
+        guard lock.isHeld, !sweep.killed.isEmpty else { return [] }
+        let poll = 0.1
+        let survivors = await OrphanSweeper.finishSweep(
+            terminated: sweep.killed,
+            termPolls: Int((termGraceSeconds / poll).rounded(.up)),
+            killPolls: 20,
+            startTimeOf: ProcessInspector.startTime(for:),
+            kill: { pid, signal in
+                Supervisor.appendLogLine("orphan pid=\(pid) ignored SIGTERM; killing it", to: logFilePath)
+                _ = Darwin.kill(pid, signal)
+            },
+            pause: { try? await Task.sleep(for: .seconds(poll)) }
+        )
+        writeRecordedChildren(survivors)
+        return survivors
+    }
+
     /// Records the current guardian/backend process identity strictly while the lock is held.
     func recordChildProcess(pid: pid_t) {
-        guard lock.isHeld, pid > 0 else { return }
-        guard let startTime = ProcessInspector.startTime(for: pid) else { return }
-        var records: [ChildProcessIdentity]
-        switch readRecordedChildren() {
-        case let .ok(existing):
-            records = existing.filter { $0.pid != pid }
-        case .missing:
-            records = []
-        case let .error(reason):
-            Supervisor.appendLogLine("overwriting unreadable children state while recording pid=\(pid): \(reason)", to: logFilePath)
-            records = []
+        recordChildProcesses([pid])
+    }
+
+    /// Records everything running in the guardian's process group: the backend and go2rtc as well as the guardian, so
+    /// the next launch can sweep them even if the guardian was killed too (AC-106).
+    func recordProcessGroup(_ pgid: pid_t) {
+        guard pgid > 0 else { return }
+        recordChildProcesses(ProcessInspector.processGroupMembers(pgid))
+    }
+
+    /// For the health probe: go2rtc can be restarted at any time, so what was recorded at connect goes stale.
+    func refreshProcessGroup(_ pgid: pid_t, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if let groupRecordedAt, now - groupRecordedAt < Self.groupRefreshSeconds { return }
+        groupRecordedAt = now
+        recordProcessGroup(pgid)
+    }
+
+    private func recordChildProcesses(_ pids: [pid_t]) {
+        guard lock.isHeld else { return }
+        let fresh = pids.filter { $0 > 0 }.compactMap { pid in
+            ProcessInspector.startTime(for: pid).map { ChildProcessIdentity(pid: pid, startTime: $0) }
         }
-        records.append(ChildProcessIdentity(pid: pid, startTime: startTime))
-        writeRecordedChildren(deduplicateByPID(records))
+        guard !fresh.isEmpty else { return }
+        var existing: [ChildProcessIdentity] = []
+        switch readRecordedChildren() {
+        case let .ok(records):
+            existing = records
+        case .missing:
+            break
+        case let .error(reason):
+            Supervisor.appendLogLine("overwriting unreadable children state: \(reason)", to: logFilePath)
+        }
+        // Processes that are gone need no sweep; keeping them would grow the file with every restart.
+        let known = existing.filter { ProcessInspector.startTime(for: $0.pid) == $0.startTime }
+        let records = known + fresh.filter { !known.contains($0) }
+        if records != existing { writeRecordedChildren(records) }
     }
 
     func clearRecordedChildProcess(pid: pid_t) {
@@ -201,6 +251,12 @@ final class InstanceGuard: ObservableObject {
         case let .error(reason):
             Supervisor.appendLogLine("not clearing pid=\(pid) due to unreadable children state: \(reason)", to: logFilePath)
         }
+    }
+
+    /// Drops records of processes that are gone, keeping any that survived a stop for the next launch to sweep.
+    func clearExitedChildProcesses() {
+        guard lock.isHeld, case let .ok(existing) = readRecordedChildren() else { return }
+        writeRecordedChildren(existing.filter { ProcessInspector.startTime(for: $0.pid) == $0.startTime })
     }
 
     func releaseLock() {
@@ -544,17 +600,23 @@ private enum ProcessInspector {
         return TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000.0
     }
 
+    static func processGroupMembers(_ pgid: pid_t) -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: 256)
+        let count = proc_listpgrppids(pgid, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        return count > 0 ? pids.prefix(Int(count)).filter { $0 > 0 } : []
+    }
+
     static func listLiveProcesses() -> [ObservedProcess] {
         let estimated = proc_listallpids(nil, 0)
         guard estimated > 0 else { return [] }
 
         let capacity = Int(estimated) + 64
         var pids = [pid_t](repeating: 0, count: capacity)
-        let byteCount = Int32(capacity * MemoryLayout<pid_t>.size)
-        let actualBytes = proc_listallpids(&pids, byteCount)
-        guard actualBytes > 0 else { return [] }
+        // Returns a number of pids, not of bytes (unlike proc_listpids).
+        let actual = proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size))
+        guard actual > 0 else { return [] }
 
-        let count = Int(actualBytes) / MemoryLayout<pid_t>.size
+        let count = min(Int(actual), capacity)
         var observed: [ObservedProcess] = []
         observed.reserveCapacity(count)
 
@@ -626,6 +688,10 @@ private enum LoopbackHTTPProbe {
                         }
                         receiveLoop(connection: connection, state: state)
                     })
+                case .waiting(.posix(.ECONNREFUSED)):
+                    // Nobody listens there. Network.framework would wait for that to change, which would add the
+                    // full timeout for each port and address family to every launch.
+                    state.finish(nil)
                 case .failed, .cancelled:
                     state.finishWithBufferedOrNil()
                 default:

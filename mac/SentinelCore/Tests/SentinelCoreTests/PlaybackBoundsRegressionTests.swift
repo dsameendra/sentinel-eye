@@ -17,6 +17,7 @@ private final class Backend: @unchecked Sendable {
     private let lock = NSLock()
     var messages: [Data] = []        // server frames, in order
     var wrongProof = false
+    var helloSilent = false
     var pongHangs = false
     private var _hellos = 0
     private var _sent = 0
@@ -59,6 +60,7 @@ private final class Wire: LoopbackTransport, @unchecked Sendable {
         let request = String(decoding: data, as: UTF8.self)
         if request.hasPrefix("GET /api/app/hello") {
             backend.hello()
+            if backend.helloSilent { return }
             let query = request.split(separator: " ")[1]
             let items = URLComponents(string: String(query))?.queryItems ?? []
             let nonce = items.first { $0.name == "n" }?.value ?? ""
@@ -157,7 +159,7 @@ private func restartable(_ backend: Backend, listeners: [[ListenerOwnerRecord]],
     let owner = Owner(owners)
     return VerifiedConnection(
         port: 18041, secret: secret, ownership: ListenerOwnership(provider: Listeners(listeners)),
-        currentOwner: { owner.next() }
+        currentOwner: { owner.next() }, ownershipRecheckDelay: .milliseconds(1)
     ) { _, _, options in Wire(options: options, backend: backend) }
 }
 
@@ -196,7 +198,8 @@ struct PlaybackSocketRestartRegressionTests {
     func noListener() async throws {
         let backend = Backend()
         backend.messages = [segmentNote, close(1000)]
-        let conn = restartable(backend, listeners: [[], [], [.owned(old)]], owners: [old])
+        // three looks an attempt: two attempts find nothing at all
+        let conn = restartable(backend, listeners: Array(repeating: [], count: 6) + [[.owned(old)]], owners: [old])
         let end = try #require(await finished(socket(conn).open(channel: "c", start: "s", speed: "1")))
         #expect(end.0 == .feedEnded)
         #expect(end.attempts == 3)
@@ -222,6 +225,34 @@ struct PlaybackSocketRestartRegressionTests {
         #expect(end.0 == .cannotOpen)
         #expect(end.attempts == 3)
         #expect(backend.sent == 0)
+    }
+
+    @Test("another process on the port counts against the backend, is sent nothing and is not final")
+    func foreignOwner() async throws {
+        let backend = Backend()
+        let conn = VerifiedConnection(
+            port: 18041, secret: secret, expectedOwner: old,
+            ownership: ListenerOwnership(provider: Listeners([[.owned(new)]]))
+        ) { _, _, options in Wire(options: options, backend: backend) }
+        let error = try #require(await #expect(throws: VerifiedConnectionError.self) {
+            _ = try await conn.verifyForRequest()
+        })
+        #expect(error.failedToProveItself)
+        #expect(!error.isFinal)
+        #expect(backend.sent == 0)
+    }
+
+    @Test("cancelling while the hello is unanswered is a cancellation, not a failed proof", .timeLimit(.minutes(1)))
+    func cancelledHello() async throws {
+        let backend = Backend()
+        backend.helloSilent = true
+        let conn = VerifiedConnection(port: 18041, secret: secret, helloTimeout: .seconds(30)) { _, _, options in
+            Wire(options: options, backend: backend)
+        }
+        let task = Task { _ = try await conn.verifyForRequest() }
+        while backend.hellos == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
     }
 
     @Test("a proof that does not verify is still final")
