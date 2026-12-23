@@ -636,7 +636,7 @@ struct SessionStoreCoreTests {
     func readTimeoutFailClosed() async {
         let keychain = FakeKeychain()
         await keychain.seed(value: "tok_never_returned")
-        await keychain.setReadDelay(3_000_000_000) // 3 s
+        await keychain.setReadDelay(30_000_000_000) // 30 s
         let policy = KeychainPolicy(readTimeoutSeconds: 0.2)
         let store = SessionStoreCore(keychain: keychain, policy: policy)
 
@@ -647,7 +647,9 @@ struct SessionStoreCoreTests {
         #expect(result.token == nil)
         #expect(result.error == .timedOut)
         #expect(await store.isSignedIn == false)
-        #expect(elapsed < .seconds(1))
+        // Far under the 30 s read delay. The full suite can starve the thread pool for seconds on a CI
+        // runner (2.9 s seen), so this only proves the call did not wait for the read.
+        #expect(elapsed < .seconds(10))
     }
 
     @Test("Keychain read error deletes stored item and returns signed out")
