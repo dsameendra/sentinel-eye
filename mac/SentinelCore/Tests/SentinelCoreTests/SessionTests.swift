@@ -647,7 +647,8 @@ struct SessionStoreCoreTests {
         #expect(result.token == nil)
         #expect(result.error == .timedOut)
         #expect(await store.isSignedIn == false)
-        #expect(elapsed < .seconds(1))
+        // Well under the 3 s read delay; a loaded CI runner took 1.8 s to fire the 0.2 s timeout.
+        #expect(elapsed < .seconds(2.5))
     }
 
     @Test("Keychain read error deletes stored item and returns signed out")

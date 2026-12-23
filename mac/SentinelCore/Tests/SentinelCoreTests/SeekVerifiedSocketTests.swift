@@ -173,7 +173,15 @@ struct SeekVerifiedWireTests {
             #expect(ev.finish?.0 == .feedEnded)
         }
         let requests = srv.captured.filter { $0.kind == "request" }
-        let conns = Set(requests.map(\.conn)).sorted()
+        // A slow runner can time a hello out and retry, which leaves a connection that saw only that hello.
+        // Such a connection must carry nothing secret; every session still needs its own hello-then-upgrade pair.
+        let all = Set(requests.map(\.conn)).sorted()
+        let conns = all.filter { c in requests.filter { $0.conn == c }.count > 1 }
+        for c in all where !conns.contains(c) {
+            let only = parse(requests.first { $0.conn == c }!.data)
+            #expect(only.line.hasPrefix("GET /api/app/hello?n="))
+            for credential in ["cookie", "x-sentinel-app", "authorization"] { #expect(only.headers[credential] == nil) }
+        }
         #expect(conns.count == 2, "one new connection per session")
         var nonces: [String] = []
         for c in conns {
