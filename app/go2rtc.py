@@ -447,8 +447,7 @@ class Go2rtc:
         DATA.mkdir(exist_ok=True)
         self._warn_unquotable_paths()
         if not appsecret.enabled():
-            CONFIG.write_text(render_config(self.get_settings()))
-            CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
+            self._write_config_private(render_config(self.get_settings()))
             rotate_log(DATA / "go2rtc.log")
             with open(DATA / "go2rtc.log", "ab") as log:   # the child keeps its own copy of the fd
                 self.proc = self._popen(log)
