@@ -1,12 +1,11 @@
-"""Checks for H-9, secret-gated owner-only creation of go2rtc.yaml and export_signing_key.pem (docs/mac/SPEC.md H-9,
-AC-017; plan U-09).
+"""Checks for H-9, owner-only creation of go2rtc.yaml and export_signing_key.pem (docs/mac/SPEC.md H-9,
+AC-017; plan U-09, applied to every install by U-89).
 
 With SENTINEL_APP_SECRET set, `Go2rtc._spawn` creates go2rtc.yaml and `export._signing_key()` creates
 export_signing_key.pem with `os.open(path, O_WRONLY|O_CREAT|O_TRUNC, 0o600)`, so neither is ever wider than 0600, even
 with `umask 0` (or 022) and with `Path.chmod` patched to raise. The `chmod` stays as a repair: a pre-existing file with
 a looser mode is tightened to 0600 (go2rtc.yaml is also truncated and rewritten in full; an existing key's bytes and
-fingerprint are unchanged). With the secret unset it is today's behaviour: `write_text` then `chmod 0600` for the
-config, `write_text` then a best-effort `chmod 0600` for a new key, no chmod for an existing key.
+fingerprint are unchanged). Since U-89 the secret-unset (run.sh / Docker) install behaves the same way.
 
    .venv/bin/python3 tools/test_perms.py
 
@@ -191,18 +190,18 @@ def main():
     check("[secret set, existing read-only 0400 go2rtc.yaml] does not leave a wider file",
           r.get("mode") is not None and r["mode"] & 0o077 == 0, oct(r["mode"]) if r.get("mode") is not None else r.get("tail"))
 
-    # ---------------------------------------------------------------- secret unset: go2rtc.yaml is today's behaviour
+    # ---------------------------------------------------------------- secret unset: go2rtc.yaml, same as set (U-89)
     for u in (0o000, 0o022):
-        r = run_case("go2rtc", False, u, "real")
-        t = f"[secret unset, umask {u:03o}] "
-        check(t + "go2rtc.yaml is 0600 after _spawn (write_text then chmod)", r.get("raised") is None and r.get("mode") == 0o600, r.get("mode"))
-        check(t + "chmod(0o600) was called on go2rtc.yaml",
-              ["go2rtc.yaml", 0o600] in [list(c) for c in r.get("chmods", [])], r.get("chmods"))
-        check(t + "go2rtc.yaml was NOT created with os.open (today's write_text path)",
-              not any(n == "go2rtc.yaml" for n, m in r.get("opens", [])), r.get("opens"))
+        r = run_case("go2rtc", False, u, "raise")
+        t = f"[secret unset, umask {u:03o}, chmod raises] "
+        check(t + "go2rtc.yaml is 0600 after _spawn", r.get("raised") is None and r.get("mode") == 0o600, f"{r.get('raised')} {r.get('mode')}")
+        check(t + "go2rtc.yaml created through os.open with a mode of 0600 or tighter",
+              any(n == "go2rtc.yaml" and m & 0o077 == 0 for n, m in r.get("opens", [])), r.get("opens"))
+        check(t + "no os.open(O_CREAT) of go2rtc.yaml was wider than 0600",
+              r.get("ran") and all(m & 0o077 == 0 for n, m in r.get("opens", []) if n == "go2rtc.yaml"), r.get("opens"))
         check(t + "content is exactly render_config(settings)", r.get("bytes") is not None and r["bytes"].decode() == r.get("render"), "")
     r = run_case("go2rtc", False, 0o022, "real", preexist=JUNK.encode(), premode=0o666)
-    check("[secret unset, existing go2rtc.yaml 666] repaired to 0600 by the chmod, as today", r.get("mode") == 0o600, r.get("mode"))
+    check("[secret unset, existing go2rtc.yaml 666] repaired to 0600", r.get("mode") == 0o600, r.get("mode"))
 
     # ---------------------------------------------------------------- secret set: export_signing_key.pem
     for u, r in creation_cases("key", True).items():
@@ -231,18 +230,18 @@ def main():
     check("[secret set, existing 0600 key, chmod raises] returned the same key, bytes unchanged, still 0600",
           r.get("raised") is None and r.get("public") == pub and r.get("bytes") == pem and r.get("mode") == 0o600, r.get("raised"))
 
-    # ---------------------------------------------------------------- secret unset: key is today's behaviour
-    r = run_case("key", False, 0o022, "real")
-    check("[secret unset, umask 022] new key is 0600 via write_text then chmod(0o600)",
-          r.get("raised") is None and r.get("mode") == 0o600 and ["export_signing_key.pem", 0o600] in [list(c) for c in r.get("chmods", [])],
-          f"{r.get('mode')} {r.get('chmods')}")
-    check("[secret unset] new key was NOT created through os.open", not any(n == "export_signing_key.pem" for n, m in r.get("opens", [])), r.get("opens"))
+    # ---------------------------------------------------------------- secret unset: key, same as set (U-89)
+    r = run_case("key", False, 0o022, "raise")
+    check("[secret unset, umask 022, chmod raises] new key is 0600",
+          r.get("raised") is None and r.get("mode") == 0o600, f"{r.get('raised')} {r.get('mode')}")
+    check("[secret unset] no os.open(O_CREAT) of the key was wider than 0600",
+          r.get("ran") and all(m & 0o077 == 0 for n, m in r.get("opens", []) if n == "export_signing_key.pem"), r.get("opens"))
     r = run_case("key", False, 0o000, "raise")
-    check("[secret unset, umask 0, chmod raises] key creation still succeeds and the file is whatever write_text made (best-effort chmod)",
-          r.get("raised") is None and r.get("mode") == 0o666, f"{r.get('raised')} {r.get('mode') if r.get('mode') is None else oct(r['mode'])}")
+    check("[secret unset, umask 0, chmod raises] key creation succeeds and the file is 0600",
+          r.get("raised") is None and r.get("mode") == 0o600, f"{r.get('raised')} {r.get('mode') if r.get('mode') is None else oct(r['mode'])}")
     r = run_case("key", False, 0o022, "real", preexist=pem, premode=0o644)
-    check("[secret unset, existing key 644] mode untouched (today never chmods an existing key), bytes unchanged",
-          r.get("mode") == 0o644 and r.get("bytes") == pem and r.get("public") == pub and r.get("fingerprint") == fp, r.get("mode"))
+    check("[secret unset, existing key 644] repaired to 0600, bytes, public key and fingerprint unchanged",
+          r.get("mode") == 0o600 and r.get("bytes") == pem and r.get("public") == pub and r.get("fingerprint") == fp, r.get("mode"))
 
     print(f"{sum(PASS)}/{len(PASS)} passed")
     sys.exit(0 if all(PASS) else 1)
