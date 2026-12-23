@@ -456,7 +456,7 @@ private func downloader(
 
 private func pattern(_ count: Int) -> Data {
     var data = Data(count: count)
-    data.withUnsafeMutableBytes { buffer in
+    data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Void in
         for i in 0 ..< count { buffer[i] = patternByte(i) }
     }
     return data
