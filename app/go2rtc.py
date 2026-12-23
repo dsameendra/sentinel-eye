@@ -193,13 +193,11 @@ def stream_names(channel_id: str) -> dict:
 
 
 def _exec_arg(path) -> str:
-    """H-4: go2rtc splits an `exec:` source on whitespace (shell-style, no shell), so the macOS app's data dir
-    (`Application Support`) breaks the string. Only with the app secret set: wrap a path containing whitespace in
-    double quotes, verbatim (the splitter has no escapes worth relying on). A `"` or newline cannot be quoted, so
-    refuse; the message names no path. Unset, the string is byte for byte what it always was."""
+    """H-4: go2rtc splits an `exec:` source on whitespace (shell-style, no shell), so a path such as the macOS app's
+    data dir (`Application Support`) breaks the string. Wrap a path containing whitespace in double quotes, verbatim
+    (the splitter has no escapes worth relying on); a space-free path is returned as it is. A `"` or newline cannot be
+    quoted, so refuse; the message names no path."""
     p = str(path)
-    if not appsecret.enabled():
-        return p
     # go2rtc cuts sources at `#` and panics on the unbalanced quote; `{output}` is a go2rtc template
     try:
         p.encode("utf-8")
@@ -216,15 +214,17 @@ def source_for(s: Settings, ch, kind: str, transcode: bool = False) -> str:
         # our relay decrypts on demand; go2rtc starts it when a viewer connects and stops it when they leave
         return (f"exec:{_exec_arg(sys.executable)} {_exec_arg(RELAY)} stream --settings {_exec_arg(SETTINGS_FILE)} "
                 f"--channel-id {ch.id} --kind {kind} --out {{output}}" + (" --transcode" if transcode else ""))
-    if transcode and appsecret.enabled():
-        # H-10 (SEC-d): chain from the internal main stream so DVR credentials stay out of ffmpeg's argv.
-        internal_main = appsecret.internal_stream_name(stream_names(ch.id)["main"])
-        return f"ffmpeg:{internal_main}#video=h264{hwaccel.go2rtc_hardware(hwaccel.current()[0])}"
+    if transcode:
+        # SEC-d: go2rtc runs ffmpeg with this string on its command line, so read go2rtc's own main stream rather than
+        # the recorder: no password in `ps`, and one recorder session fewer. render_config names it the same way.
+        main = stream_names(ch.id)["main"]
+        if appsecret.enabled():
+            main = appsecret.internal_stream_name(main)
+        return f"ffmpeg:{main}#video=h264{hwaccel.go2rtc_hardware(hwaccel.current()[0])}"
     path = (ch.main_path if kind == "main" else ch.sub_path) or \
         f"/Streaming/Channels/{ch.channel}{'01' if kind == 'main' else '02'}"
     cred = f"{urllib.parse.quote(c.username, safe='')}:{urllib.parse.quote(c.password, safe='')}@" if c.username else ""
-    url = f"rtsp://{cred}{c.host}:{c.rtsp_port}{path}"
-    return f"ffmpeg:{url}#video=h264{hwaccel.go2rtc_hardware(hwaccel.current()[0])}" if transcode else url
+    return f"rtsp://{cred}{c.host}:{c.rtsp_port}{path}"
 
 
 def desired_streams(s: Settings) -> dict:
@@ -430,9 +430,22 @@ class Go2rtc:
             kw["umask"] = umask
         return subprocess.Popen([str(BIN), "-config", str(CONFIG)], **kw)
 
+    def _warn_unquotable_paths(self):
+        """Says once per spawn that H-4 refused an exec path: desired_streams drops those streams silently (status()
+        calls it on every poll), which would leave encrypted live view empty with no clue. No path is printed."""
+        if not self.get_settings().connection.encrypted:
+            return
+        try:
+            for path in (sys.executable, RELAY, SETTINGS_FILE):
+                _exec_arg(path)
+        except ValueError:
+            print("go2rtc: encrypted live view is off: an install or data path has a character go2rtc cannot take "
+                  '(" # { } or a line break)', file=sys.stderr, flush=True)
+
     def _spawn(self):
         global _active_socket_path, _active_rtsp_port
         DATA.mkdir(exist_ok=True)
+        self._warn_unquotable_paths()
         if not appsecret.enabled():
             CONFIG.write_text(render_config(self.get_settings()))
             CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
