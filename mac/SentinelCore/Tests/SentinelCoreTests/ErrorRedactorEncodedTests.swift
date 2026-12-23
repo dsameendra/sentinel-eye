@@ -17,6 +17,14 @@ private let cases: [(error: String, secrets: [String])] = [
     ("rtsp://admin:my secret pass@nvr.lan/Streaming/101: i/o timeout", ["secret", "pass@", "admin:", "nvr.lan"]),
     ("rtsp://admin:p@ss w0rd@10.0.0.5/x refused", ["w0rd", "p@ss", "admin:"]),
     ("rtsp://front door:hunter2@10.0.0.5/x refused", ["hunter2", "door:"]),
+    // Decoding must not turn a credential into something the patterns stop at.
+    ("rtsp://front%20door@10.0.0.5/x refused", ["front", "door@"]),
+    ("connect admin:hunt%20er2@10.0.0.5 refused", ["hunt", "er2", "admin:"]),
+    ("connect admin:a%2Fb@10.0.0.5 refused", ["admin:", "a%2Fb", "a/b@"]),
+    ("connect admin:qu%22ote@10.0.0.5 refused", ["admin:", "qu%22", "ote@"]),
+    ("source=admin%3Aa%2Fb%40nvr.lan refused", ["admin", "a%2Fb", "a/b"]),
+    ("rtsp://me@site:my pass@10.0.0.5/x refused", ["me@", "my pass", "pass@"]),
+    ("connect me@site:s3cret@10.0.0.5 refused", ["me@", "s3cret"]),
 ]
 
 @Suite("ErrorBucket redaction: encoded and spaced credentials (AC-323)")
@@ -29,6 +37,12 @@ struct ErrorRedactorEncodedTests {
             #expect(!out.contains(secret), "\(secret) survived in \(out)")
         }
         #expect(ErrorBucket(out) == ErrorBucket(row.error), "redaction changed the bucket of \(row.error)")
+    }
+
+    @Test("a go2rtc source keeps its scheme around the redacted credentials")
+    func keepsTheScheme() {
+        #expect(ErrorRedactor.redact("ffmpeg:rtsp://admin:hunter2@10.0.0.5/x", recorderHost: nil)
+            == "ffmpeg:rtsp://<credentials>@<address>/x")
     }
 
     @Test("a percent sign that encodes nothing is left alone", arguments: [
