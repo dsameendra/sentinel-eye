@@ -70,3 +70,6 @@ mac/SentinelEye/Resources/Info.plist
 
 # DerivedData of mac/build/gate.sh and ui_tests.sh
 .dd/
+
+# Output of mac/build/build-app.sh and build-bundle.sh (downloads, ffmpeg build, .app)
+mac/build/out/

@@ -1,6 +1,9 @@
 #!/bin/bash
 # Builds an LGPL-only ffmpeg + ffprobe for arm64 macOS from the pinned source tarball.
-# Usage: build-ffmpeg.sh <tarball> <out-dir> [sig-file]
+# Usage: build-ffmpeg.sh [--sha-only] <tarball> <out-dir> [sig-file]
+#
+# --sha-only skips the GPG check, for a local, never-published build on a machine without gpg. The SHA-256 pin is
+# still enforced. Without the flag the build fails closed, as every release build must (AC-905).
 #
 # Verifies BOTH (inside a private 0700 work directory to prevent TOCTOU races):
 #   1. Tarball SHA-256 against FFMPEG_SHA256 from mac/build/pins.env.
@@ -16,8 +19,14 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=pins.env
 . "$HERE/pins.env"
 
+SHA_ONLY=0
+if [ "${1:-}" = "--sha-only" ]; then
+  SHA_ONLY=1
+  shift
+fi
+
 if [ $# -lt 2 ] || [ $# -gt 3 ]; then
-  echo "Usage: $0 <tarball> <out-dir> [sig-file]" >&2
+  echo "Usage: $0 [--sha-only] <tarball> <out-dir> [sig-file]" >&2
   exit 2
 fi
 
@@ -30,12 +39,12 @@ if [ ! -f "$TAR_SRC" ]; then
   exit 1
 fi
 
-if [ ! -f "$SIG_SRC" ]; then
+if [ "$SHA_ONLY" -eq 0 ] && [ ! -f "$SIG_SRC" ]; then
   echo "Missing ffmpeg GPG signature file: $SIG_SRC" >&2
   exit 1
 fi
 
-if ! command -v gpg >/dev/null 2>&1; then
+if [ "$SHA_ONLY" -eq 0 ] && ! command -v gpg >/dev/null 2>&1; then
   echo "gpg is required to verify $SIG_SRC against $FFMPEG_GPG_FINGERPRINT" >&2
   exit 1
 fi
@@ -54,7 +63,7 @@ trap 'rm -rf "$WORK"' EXIT
 TAR="$WORK/ffmpeg.tar.xz"
 SIG="$WORK/ffmpeg.tar.xz.asc"
 cp "$TAR_SRC" "$TAR"
-cp "$SIG_SRC" "$SIG"
+if [ "$SHA_ONLY" -eq 0 ]; then cp "$SIG_SRC" "$SIG"; fi
 
 # 1. Verify tarball SHA-256 against pins.env.
 GOT_SHA=$(shasum -a 256 "$TAR" | cut -d' ' -f1)
@@ -62,6 +71,10 @@ if [ "$GOT_SHA" != "$FFMPEG_SHA256" ]; then
   echo "SHA-256 mismatch for $TAR_SRC: expected $FFMPEG_SHA256, got $GOT_SHA" >&2
   exit 1
 fi
+
+if [ "$SHA_ONLY" -eq 1 ]; then
+  echo "WARNING: GPG signature of the ffmpeg tarball NOT verified (--sha-only). Local use only: do not publish." >&2
+else
 
 # 2. Verify detached GPG signature against FFMPEG_GPG_FINGERPRINT in an isolated GNUPGHOME.
 GPG_HOME="$WORK/gnupg"
@@ -110,6 +123,8 @@ if ! grep -E "$VALIDSIG_RE" "$GPG_STATUS" >/dev/null; then
   echo "GPG VALIDSIG did not match pinned FFMPEG_GPG_FINGERPRINT ($FFMPEG_GPG_FINGERPRINT)" >&2
   cat "$GPG_STATUS" >&2
   exit 1
+fi
+
 fi
 
 SRC_DIR="$WORK/src"
