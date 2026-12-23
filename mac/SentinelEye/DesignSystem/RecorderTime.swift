@@ -31,7 +31,7 @@ extension View {
            let time = formatted(instant, offsetMinutes: offsetMinutes),
            let tag = time.zoneTag, let local = time.macLocalEquivalent
         {
-            let note = "\(tag). On this Mac: \(local)"
+            let note = "\(tag): \(time.text). On this Mac: \(local)"
             help(note).accessibilityHint(note)
         } else {
             self

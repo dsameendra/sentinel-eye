@@ -6,6 +6,7 @@ import SwiftUI
 struct BellButton: View {
     let router: Router
     let center: BellCenter
+    let offsetMinutes: Int?
     @State private var isShowing = false
 
     var body: some View {
@@ -19,7 +20,7 @@ struct BellButton: View {
             .help("Notifications")
             .accessibilityIdentifier("shell.bell")
             .popover(isPresented: $isShowing, arrowEdge: .bottom) {
-                BellPopover(center: center) { route in
+                BellPopover(center: center, offsetMinutes: offsetMinutes) { route in
                     isShowing = false
                     router.navigate(to: route)
                 }
@@ -41,13 +42,20 @@ struct BellButton: View {
 
 private struct BellPopover: View {
     let center: BellCenter
+    let offsetMinutes: Int?
     let open: (AppRoute) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-            Text("Notifications")
-                .font(.system(size: DesignTokens.Typography.small, weight: .semibold))
-                .foregroundStyle(Color.sentinelTextPrimary)
+            HStack {
+                Text("Notifications")
+                    .font(.system(size: DesignTokens.Typography.small, weight: .semibold))
+                    .foregroundStyle(Color.sentinelTextPrimary)
+                Spacer()
+                if let offsetMinutes {
+                    RecorderZoneTag(instant: Date(), offsetMinutes: offsetMinutes)
+                }
+            }
 
             if let message = center.snapshot?.errorMessage {
                 note(message, identifier: "bell.error")
@@ -70,6 +78,7 @@ private struct BellPopover: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(item.route == nil)
+                    .recorderTime(item.startUtc, offsetMinutes: offsetMinutes)
                     .accessibilityIdentifier("bell.item.\(item.id)")
                 }
             } else {

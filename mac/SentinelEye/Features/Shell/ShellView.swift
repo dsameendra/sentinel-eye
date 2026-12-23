@@ -47,7 +47,7 @@ public struct ShellView: View {
             }
             if router.capabilities.showNotificationsBell, let bell = context.features.bell {
                 ToolbarItem {
-                    BellButton(router: router, center: bell)
+                    BellButton(router: router, center: bell, offsetMinutes: context.features.recorderOffsetMinutes)
                 }
             }
         }

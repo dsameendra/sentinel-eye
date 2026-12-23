@@ -193,8 +193,6 @@ private struct EventsContent: View {
                     .onScrollVisibilityChange { visible in
                         if visible { model.loadMore() }
                     }
-                    // A new button after each page, so one still in view asks for the next.
-                    .id(model.items.count)
             }
         }
         .padding(.bottom, DesignTokens.Spacing.md)

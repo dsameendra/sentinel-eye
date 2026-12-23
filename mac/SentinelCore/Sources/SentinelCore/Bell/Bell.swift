@@ -6,6 +6,8 @@ public struct BellItem: Equatable, Sendable, Identifiable {
     public let id: Int
     public let title: String
     public let ago: String
+    /// The event's own start, for the recorder-time tooltip (AC-811).
+    public let startUtc: String
     /// Playback at the event's start; nil for a channel no camera has.
     public let route: AppRoute?
 }
@@ -81,6 +83,7 @@ public actor BellModel {
                 id: event.id,
                 title: "\(EventKindText.label(event.kind)) · \(map.displayName(forChannelNumber: event.channel))",
                 ago: TimeFormat.formatRelative(event: start, now: now),
+                startUtc: event.startUtc,
                 route: camera.map { .playback(cameraID: $0.id, epochSeconds: epoch) }
             )
         }
