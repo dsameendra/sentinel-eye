@@ -413,8 +413,11 @@ class Go2rtc:
                 raise OSError(errno.EINVAL, "go2rtc.yaml is not a regular file")
             try:
                 os.fchmod(fd, 0o600)
-            except OSError:
-                pass
+            except OSError as e:
+                if fst.st_mode & 0o077:   # cannot be made owner-only: never write the password into it
+                    msg = "go2rtc.yaml is open to other users and cannot be made owner-only; nothing written to it"
+                    print(f"go2rtc: {msg}", file=sys.stderr, flush=True)
+                    raise PermissionError(e.errno, msg) from None
             f = os.fdopen(fd, "w")
         except BaseException:
             os.close(fd)
@@ -453,8 +456,7 @@ class Go2rtc:
         DATA.mkdir(exist_ok=True)
         self._warn_unquotable_paths()
         if not appsecret.enabled():
-            CONFIG.write_text(render_config(self.get_settings()))
-            CONFIG.chmod(0o600)   # contains the recorder password when encryption is off
+            self._write_config_private(render_config(self.get_settings()))
             rotate_log(DATA / "go2rtc.log")
             with open(DATA / "go2rtc.log", "ab") as log:   # the child keeps its own copy of the fd
                 self.proc = self._popen(log)
