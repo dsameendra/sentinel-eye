@@ -114,7 +114,10 @@ final class EventsModel {
         isWaitingForClock = false
         searchNumber += 1
         let number = searchNumber
-        let request = pager.beginSearch(query: query, key: filter.cacheKey)
+        // "Today" is another range once the recorder's midnight moves, and the pager would otherwise keep the old
+        // range's later pages while the first one looks the same.
+        let dayStart = filter.preset == .today ? query.first { $0.0 == "start_utc" }?.1 ?? "" : ""
+        let request = pager.beginSearch(query: query, key: filter.cacheKey + dayStart)
         rebuild()
         Task {
             do {

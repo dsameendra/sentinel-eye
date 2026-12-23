@@ -73,12 +73,17 @@ final class ExportsCenter {
             } catch is CancellationError {
                 return
             } catch {
-                let reason = (error as? APIError)?.detail
-                    ?? (error as? VerifiedConnectionError)?.description
-                    ?? error.localizedDescription
-                context.router.showToast("Couldn't save that export: \(reason)")
+                context.router.showToast("Couldn't save that export: \(Self.saveFailureReason(error))")
             }
         }
+    }
+
+    static func saveFailureReason(_ error: any Error) -> String {
+        // A late hello is a busy engine, not the stranger the connection's own wording speaks of.
+        if case VerifiedConnectionError.unanswered = error { return "The video engine didn't answer. Try again." }
+        return (error as? APIError)?.detail
+            ?? (error as? VerifiedConnectionError)?.description
+            ?? error.localizedDescription
     }
 
     /// The download proves the file before it takes the destination's place.

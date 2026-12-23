@@ -55,9 +55,10 @@ private final class Engine: @unchecked Sendable {
             )) ?? ""
             return Self.http(200, #"{"proof":"\#(proof)","purpose":"http"}"#)
         }
+        let later = target.contains("before=") ? path + "?before" : path
         return lock.withLock {
             lines.append(line)
-            guard let body = bodies[path] else { return Self.http(404, #"{"detail":"Not Found"}"#) }
+            guard let body = bodies[later] else { return Self.http(404, #"{"detail":"Not Found"}"#) }
             return Self.http(200, body)
         }
     }
@@ -188,6 +189,49 @@ final class ReviewFixTests: XCTestCase {
 
         try await eventually { try searched(midnightAt: -480) }
         XCTAssertEqual(context.features.recorderOffsetMinutes, -480)
+    }
+
+    /// The first page can look the same while the range behind it has changed.
+    func testALongTodayListStartsAgainWhenTheOffsetChanges() async throws {
+        let saved = AppPreferences.shared.recorderUtcOffsetCache
+        defer { AppPreferences.shared.recorderUtcOffsetCache = saved }
+        AppPreferences.shared.recorderUtcOffsetCache = nil
+
+        func page(_ ids: [Int]) -> String {
+            let rows = ids.map {
+                #"{"id":\#($0),"channel":1,"kind":"motion","start_utc":"2026-12-17T03:00:00+00:00","end_utc":"2026-12-17T03:00:05+00:00","attrs_json":null}"#
+            }
+            return "[\(rows.joined(separator: ","))]"
+        }
+        let engine = Engine()
+        engine.on("/api/settings", #"{"channels":[{"id":"c1","channel":1,"name":"Gate","enabled":true,"sub_fps":"auto","main_fps":"auto","sub_path":"","main_path":"","aspect":"auto","playback_path":""}],"display":{"order":[]}}"#)
+        engine.on("/api/timeline/tz", #"{"offset_minutes":330,"ready":true}"#)
+        engine.on("/api/timeline/events", page(Array((11 ... 210).reversed())))
+        engine.on("/api/timeline/events?before", page(Array((1 ... 10).reversed())))
+        let context = await engine.context(role: .admin)
+        context.features.clockRefreshInterval = .milliseconds(100)
+        context.features.open(MeDTO(
+            authEnabled: true, via: "session", role: "admin", limited: false,
+            user: MeUserDTO(id: 1, username: "a", kind: "person", role: "admin")
+        ))
+        defer { context.features.close() }
+        let events = try XCTUnwrap(context.features.events)
+        await events.appear()
+        events.apply { $0.setPreset(.today) }
+        try await eventually { events.items.count == 200 && events.hasMore }
+        events.loadMore()
+        try await eventually { events.items.count == 210 && !events.hasMore }
+
+        engine.on("/api/timeline/tz", #"{"offset_minutes":-480,"ready":true}"#)
+
+        try await eventually { events.items.count == 200 && events.hasMore }
+    }
+
+    func testAnUnansweredDownloadIsNotBlamedOnAStranger() {
+        let late = ExportsCenter.saveFailureReason(VerifiedConnectionError.unanswered(port: 5, reason: "timed out"))
+        XCTAssertEqual(late, "The video engine didn't answer. Try again.")
+        let wrong = VerifiedConnectionError.unverified(port: 5, reason: "invalid hello proof")
+        XCTAssertEqual(ExportsCenter.saveFailureReason(wrong), wrong.description)
     }
 
     private func eventually(_ condition: () throws -> Bool) async throws {
