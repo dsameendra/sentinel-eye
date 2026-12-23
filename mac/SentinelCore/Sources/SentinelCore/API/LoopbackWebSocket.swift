@@ -13,11 +13,39 @@ public final class LoopbackWebSocket: Sendable {
         self.connection = connection
     }
 
+    /// The upgrade exchange before its response is judged. `response.body` holds any bytes the server sent
+    /// after the 101 head. The caller owns `transport`.
+    struct Upgrade: Sendable {
+        let response: LoopbackHTTPResponse
+        let transport: any LoopbackTransport
+        let wsKey: String
+    }
+
     public func connect(
         path: String,
         headers: [String: String] = [:],
         cookie: String? = nil
     ) async throws -> LoopbackHTTPResponse {
+        let upgraded = try await upgrade(path: path, headers: headers, cookie: cookie)
+        do {
+            try Self.validateUpgradeResponse(upgraded.response, wsKey: upgraded.wsKey, port: connection.port)
+        } catch {
+            await upgraded.transport.close()
+            throw error
+        }
+        return LoopbackHTTPResponse(
+            status: upgraded.response.status,
+            headers: upgraded.response.headers,
+            body: Data()
+        )
+    }
+
+    /// Hello, then the credentialed Upgrade request on that same connection (AC-029).
+    func upgrade(
+        path: String,
+        headers: [String: String] = [:],
+        cookie: String? = nil
+    ) async throws -> Upgrade {
         try LoopbackHTTP.validateNoControlChars(connection.host, field: "host")
         try LoopbackHTTP.validateRequestTarget(path)
         if let cookie {
@@ -79,15 +107,14 @@ public final class LoopbackWebSocket: Sendable {
                 port: connection.port,
                 maxBodyBytes: 16 * 1024
             )
-            try Self.validateUpgradeResponse(response, wsKey: wsKey, port: connection.port)
-            return response
+            return Upgrade(response: response, transport: transport, wsKey: wsKey)
         } catch {
             await transport.close()
             throw error
         }
     }
 
-    private static func validateUpgradeResponse(
+    static func validateUpgradeResponse(
         _ response: LoopbackHTTPResponse,
         wsKey: String,
         port: UInt16
