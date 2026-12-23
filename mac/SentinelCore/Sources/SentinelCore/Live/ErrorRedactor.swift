@@ -4,6 +4,8 @@
 import Foundation
 
 public enum ErrorRedactor {
+    /// A password may hold a raw space: "scheme://user:" takes everything up to the last "@" of the line.
+    private static let spacedUserinfo = pattern(#"(?<=://)[^\r\n/@:]*:[^\r\n]*@"#)
     /// Everything up to the last "@" of the token, so a password holding "@", ":" or "/" goes too.
     private static let urlUserinfo = pattern(#"(?<=://)\S*@"#)
     /// "user:pass@host" without a scheme.
@@ -14,7 +16,9 @@ public enum ErrorRedactor {
     private static let ipv4 = pattern(#"(?<![0-9])(?<![0-9]\.)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9])(?!\.[0-9])"#)
 
     public static func redact(_ text: String, recorderHost: String?) -> String {
-        var result = replace(urlUserinfo, in: text, with: "<credentials>@")
+        var result = percentDecoded(text)
+        result = replace(spacedUserinfo, in: result, with: "<credentials>@")
+        result = replace(urlUserinfo, in: result, with: "<credentials>@")
         result = replace(bareUserinfo, in: result, with: "<credentials>@")
         result = redactIPv6(result)
         result = replace(ipv4, in: result, with: "<address>")
@@ -24,6 +28,30 @@ public enum ErrorRedactor {
                 + NSRegularExpression.escapedPattern(for: recorderHost)
                 + #"(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])"#)
             result = replace(host, in: result, with: "<recorder>")
+        }
+        return result
+    }
+
+    /// An encoded credential or address must not hide from the patterns, so "%XX" is decoded first, also when encoded
+    /// twice. Control characters stay encoded: a decoded line break would cut a credential in two.
+    private static func percentDecoded(_ text: String) -> String {
+        var result = text
+        for _ in 0..<3 where result.contains("%") {
+            var bytes: [UInt8] = []
+            var rest = result.utf8[...]
+            while let byte = rest.popFirst() {
+                let digits = rest.prefix(2)
+                if byte == UInt8(ascii: "%"), digits.count == 2,
+                   digits.allSatisfy({ Character(UnicodeScalar($0)).isHexDigit }),
+                   let value = UInt8(String(decoding: digits, as: UTF8.self), radix: 16),
+                   value >= 0x20, value != 0x7F {
+                    bytes.append(value)
+                    rest = rest.dropFirst(2)
+                } else {
+                    bytes.append(byte)
+                }
+            }
+            result = String(decoding: bytes, as: UTF8.self)
         }
         return result
     }

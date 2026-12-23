@@ -36,16 +36,25 @@ public struct TileVeil: Equatable, Sendable {
     public let accessibilityValue: String
     /// What Status and diagnostics may show for this tile.
     public let diagnostic: String
+    /// Something is still being tried, so the tile may show a spinner.
+    public let showsProgress: Bool
 
     /// nil when the tile is live. `role` is `me.role`; anything other than exactly "admin" is non-admin.
-    public static func make(status: TileStatus, error: String?, role: String?, recorderHost: String?) -> TileVeil? {
+    /// `terminal`: nothing will retry this stream, so the veil must neither spin nor say "retrying" or "Connecting".
+    public static func make(status: TileStatus, error: String?, role: String?, recorderHost: String?,
+                            terminal: Bool = false) -> TileVeil? {
         guard status != .live else { return nil }
-        let message = status == .off ? "No signal — retrying" : ErrorBucket(error).message
+        let bucket = ErrorBucket(error)
+        let message: String = if terminal {
+            bucket == .format || bucket == .rejected ? bucket.message : "No signal"
+        } else {
+            status == .off ? "No signal — retrying" : bucket.message
+        }
         let raw = role == "admin"
             ? error.flatMap { $0.isEmpty ? nil : ErrorRedactor.redact($0, recorderHost: recorderHost) }
             : nil
-        let notResponding = status == .off ? "The camera is not responding — retrying" : nil
+        let notResponding = status == .off && !terminal ? "The camera is not responding — retrying" : nil
         return TileVeil(message: message, tooltip: raw ?? notResponding, accessibilityValue: message,
-                        diagnostic: raw ?? message)
+                        diagnostic: raw ?? message, showsProgress: status == .wait && !terminal)
     }
 }

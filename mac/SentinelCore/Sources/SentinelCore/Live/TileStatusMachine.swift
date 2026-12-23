@@ -87,9 +87,15 @@ public struct TileStatusMachine: Sendable {
         lastReconnect = now
     }
 
+    /// After system wake: every stream is suspect, also one that still looks live.
     public mutating func resume(now: Duration) -> [TileAction] {
         lastReconnect = now
         return [.reconnect]
+    }
+
+    /// The app became active. A live stream kept running meanwhile and is left alone.
+    public mutating func appActivated(now: Duration) -> [TileAction] {
+        status(now: now) == .live ? [] : resume(now: now)
     }
 
     public mutating func requestQuality(_ quality: TileQuality, now: Duration) {

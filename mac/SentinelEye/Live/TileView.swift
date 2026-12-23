@@ -41,8 +41,13 @@ typealias TileStreamMaker = @MainActor (
 
 // MARK: - Screen
 
+/// Where a stream's pictures go.
+protocol TileSink: Sendable {
+    func show(_ picture: DecodedPicture)
+}
+
 /// The layer a tile draws on. Pictures are enqueued from decoder threads, so 16 tiles do not draw through the UI thread.
-final class TileScreen: @unchecked Sendable {
+final class TileScreen: TileSink, @unchecked Sendable {
     let layer = AVSampleBufferDisplayLayer()
     private let lock = NSLock()
 
@@ -72,16 +77,19 @@ final class TileScreen: @unchecked Sendable {
 
 /// What the stream and decoder threads leave for the main actor. It holds the latest of each thing, never a queue, so
 /// a busy main thread cannot make it grow.
-private final class TileInbox: @unchecked Sendable {
+final class TileInbox: @unchecked Sendable {
     struct News {
         var restarted = false
         var configuredAt: Duration?
         var pictureAt: Duration?
     }
 
+    /// Guards the news and flags below. Held only briefly: the main actor takes it.
     private let lock = NSLock()
+    /// Serialises drawing with going on and off screen, so a retired stream cannot draw late. Taken before `lock`.
+    private let drawing = NSLock()
     private let now: @Sendable () -> Duration
-    private let screen: TileScreen
+    private let screen: any TileSink
     private let wake: @Sendable () -> Void
     private var news = News()
     private var waking = false
@@ -89,7 +97,7 @@ private final class TileInbox: @unchecked Sendable {
     /// The newest picture of a stream that is not on screen yet.
     private var held: DecodedPicture?
 
-    init(now: @escaping @Sendable () -> Duration, screen: TileScreen, wake: @escaping @Sendable () -> Void) {
+    init(now: @escaping @Sendable () -> Duration, screen: any TileSink, wake: @escaping @Sendable () -> Void) {
         self.now = now
         self.screen = screen
         self.wake = wake
@@ -97,13 +105,17 @@ private final class TileInbox: @unchecked Sendable {
 
     func picture(_ picture: DecodedPicture) {
         let time = now()
-        post {
-            news.pictureAt = time
-            if onScreen {
-                screen.show(picture)
-            } else {
-                held = picture
+        drawing.withLock {
+            var draw = false
+            post {
+                news.pictureAt = time
+                if onScreen {
+                    draw = true
+                } else {
+                    held = picture
+                }
             }
+            if draw { screen.show(picture) }
         }
     }
 
@@ -129,10 +141,13 @@ private final class TileInbox: @unchecked Sendable {
     }
 
     func setOnScreen(_ value: Bool) {
-        lock.withLock {
-            onScreen = value
-            if value, let held { screen.show(held) }
-            held = nil
+        drawing.withLock {
+            let waiting = lock.withLock {
+                onScreen = value
+                defer { held = nil }
+                return value ? held : nil
+            }
+            if let waiting { screen.show(waiting) }
         }
     }
 
@@ -245,15 +260,18 @@ final class TilePipeline {
         refresh()
     }
 
-    /// Wake or activation: reconnect at once, also a stream that is waiting out its back-off.
+    /// After system wake: reconnect at once, live or not, also a stream that is waiting out its back-off.
     func resume() {
         guard current != nil else { return }
-        if machine.resume(now: now()).contains(.reconnect) {
-            for slot in [current, pending] {
-                if let stream = slot?.stream, !stream.isTerminal { stream.start() }
-            }
-        }
-        refresh()
+        reconnect(machine.resume(now: now()))
+    }
+
+    /// The app became active: a live tile keeps its stream, any other reconnects at once.
+    func appActivated() {
+        guard current != nil else { return }
+        // Pictures still waiting in the inbox count towards "live".
+        drain()
+        reconnect(machine.appActivated(now: now()))
     }
 
     func requestQuality(_ quality: TileQuality) {
@@ -272,6 +290,15 @@ final class TilePipeline {
     }
 
     // MARK: Private
+
+    private func reconnect(_ actions: [TileAction]) {
+        if actions.contains(.reconnect) {
+            for slot in [current, pending] {
+                if let stream = slot?.stream, !stream.isTerminal { stream.start() }
+            }
+        }
+        refresh()
+    }
 
     private func makeSlot(_ quality: TileQuality) -> Slot {
         let inbox = TileInbox(now: now, screen: screen) { [weak self] in
@@ -320,7 +347,7 @@ final class TilePipeline {
     private func refresh() {
         let status = machine.status(now: now())
         let veil = TileVeil.make(status: status, error: current?.stream.lastError, role: role,
-                                 recorderHost: recorderHost)
+                                 recorderHost: recorderHost, terminal: current?.stream.isTerminal ?? false)
         if self.status != status { self.status = status }
         if self.veil != veil { self.veil = veil }
         if badge != machine.quality.badge { badge = machine.quality.badge }
@@ -372,7 +399,7 @@ struct TileView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            pipeline.resume()
+            pipeline.appActivated()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: DispatchQueue.main)) { _ in
@@ -390,12 +417,12 @@ struct TileView: View {
 
     private func veilView(_ veil: TileVeil) -> some View {
         VStack(spacing: DesignTokens.Spacing.sm) {
-            if pipeline.status == .off {
-                Image(systemName: "video.slash")
-                    .font(.system(size: DesignTokens.Typography.title))
-            } else {
+            if veil.showsProgress {
                 ProgressView()
                     .controlSize(.small)
+            } else {
+                Image(systemName: "video.slash")
+                    .font(.system(size: DesignTokens.Typography.title))
             }
             Text(veil.message)
                 .font(.system(size: DesignTokens.Typography.small))
