@@ -408,7 +408,8 @@ class Go2rtc:
             try:
                 os.fchmod(fd, 0o600)
             except OSError:
-                pass
+                if fst.st_mode & 0o077:   # cannot be made owner-only: never write the password into it
+                    raise
             f = os.fdopen(fd, "w")
         except BaseException:
             os.close(fd)

@@ -357,7 +357,8 @@ stream (`ffmpeg:<channel>_main#video=h264`), not from a second connection to the
 therefore not on ffmpeg's command line (where `ps` shows it to other users of the machine), and the recorder serves
 one HD session instead of two. The generated `data/go2rtc.yaml` still holds the password, so it is owner-only (mode 600) from the moment it is
 created, on every install. A symlink, folder or other non-regular file in its place is refused and the server does not
-start: remove it, and the file is generated again.
+start: remove it, and the file is generated again. The same happens to an existing file that is open to other users
+and cannot be tightened (for example, one owned by another user): no password is written into it.
 The macOS app does the same with its internal stream names.
 
 With Stream Encryption on, go2rtc starts the decrypting relay from a command string. Paths in it (Python,
