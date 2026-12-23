@@ -1,10 +1,9 @@
-"""Checks for H-4, secret-gated exec path quoting in go2rtc.source_for (docs/mac/SPEC.md H-4, AC-004; plan U-08).
+"""Checks for H-4, exec path quoting in go2rtc.source_for (docs/mac/SPEC.md H-4, AC-004; plan U-08, U-87).
 
 go2rtc splits an `exec:` source on whitespace with a shell-style splitter (no shell runs it), so the Mac app's data
-dir (`Application Support`) breaks the unquoted string. With SENTINEL_APP_SECRET set, source_for wraps sys.executable,
-RELAY and SETTINGS_FILE in double quotes only when the path contains whitespace; a path containing `"` or a newline
-raises ValueError, and desired_streams then omits that stream and logs without the path. With the secret unset the
-string is byte for byte today's, spaces or not.
+dir (`Application Support`) breaks the unquoted string. With or without SENTINEL_APP_SECRET (U-87), source_for wraps
+sys.executable, RELAY and SETTINGS_FILE in double quotes only when the path contains whitespace; a path containing
+`"` or a newline raises ValueError, and desired_streams then omits that stream and logs nothing.
 
    .venv/bin/python3 tools/test_go2rtc_exec.py
 
@@ -171,7 +170,7 @@ def run(scratch):
     def dq(x):
         return f'"{x}"' if any(c.isspace() for c in x) else x
 
-    # ---- secret UNSET: byte for byte today's, spaces or not
+    # ---- secret UNSET: the same quoting and refusals (U-87); space-free strings are still main's
     un, out = run_child("strings", spec, False, scratch)
     check("unset: child ran", un is not None, out[-300:])
     if un:
@@ -180,11 +179,14 @@ def run(scratch):
                                             "--channel-id c1 --kind main --out {output}"
               and got(un, "nospace")["h264"].endswith("--out {output} --transcode"), got(un, "nospace"))
         for k in paths:
-            check(f"unset: {k} paths are today's unquoted string, never refused", got(un, k) == trio(paths[k]), got(un, k))
+            if k in refused:
+                check(f"unset: {k}: ValueError for every kind", all(un[k][x] == "ValueError" for x in ("sub", "main", "h264")), un[k])
+            else:
+                check(f"unset: {k}: only paths with whitespace are wrapped", got(un, k) == trio(paths[k], dq), got(un, k))
         exp = un["base_config"] + "\nstreams:\n" + "".join(
-            f"  c1_{n}: {json.dumps(trio(paths['spaced'])[t])}\n" for n, t in (("sub", "sub"), ("main", "main"), ("main_h264", "h264"))
+            f"  c1_{n}: {json.dumps(trio(paths['spaced'], dq)[t])}\n" for n, t in (("sub", "sub"), ("main", "main"), ("main_h264", "h264"))
         ) + "preload:\n  c1_sub: video\n"
-        check("unset: render_config with spaced paths is today's text", un["render_spaced"] == exp, un["render_spaced"])
+        check("unset: render_config carries the quoted strings", un["render_spaced"] == exp, un["render_spaced"])
 
     # ---- secret SET
     st, out = run_child("strings", spec, True, scratch)
