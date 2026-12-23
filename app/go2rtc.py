@@ -407,9 +407,11 @@ class Go2rtc:
                 raise OSError(errno.EINVAL, "go2rtc.yaml is not a regular file")
             try:
                 os.fchmod(fd, 0o600)
-            except OSError:
+            except OSError as e:
                 if fst.st_mode & 0o077:   # cannot be made owner-only: never write the password into it
-                    raise
+                    msg = "go2rtc.yaml is open to other users and cannot be made owner-only; nothing written to it"
+                    print(f"go2rtc: {msg}", file=sys.stderr, flush=True)
+                    raise PermissionError(e.errno, msg) from None
             f = os.fdopen(fd, "w")
         except BaseException:
             os.close(fd)

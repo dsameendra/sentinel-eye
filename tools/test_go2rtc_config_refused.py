@@ -46,14 +46,14 @@ def child():
     g._popen = lambda *a, **k: launched.append(1) or type("P", (), {"pid": 0, "poll": lambda s: 0})()
     g.up = lambda: True
     g._verify_rtsp_listener = lambda *a, **k: True
-    raised = None
+    raised, message = None, ""
     try:
         g._spawn()
     except BaseException as e:   # noqa: BLE001 - recorded, judged by the parent
-        raised = type(e).__name__
+        raised, message = type(e).__name__, str(e)
     finally:
         g._cleanup_socket_dir()
-    print("RESULT:" + json.dumps({"raised": raised, "launched": len(launched)}))
+    print("RESULT:" + json.dumps({"raised": raised, "message": message, "launched": len(launched)}))
 
 
 def run(data, secret):
@@ -63,7 +63,9 @@ def run(data, secret):
         env["SENTINEL_APP_SECRET"] = SECRET
     r = subprocess.run([sys.executable, str(HERE), "--child"], capture_output=True, text=True, env=env, timeout=60)
     line = [l for l in r.stdout.splitlines() if l.startswith("RESULT:")]
-    return json.loads(line[0][7:]) if line else {"raised": "child did not finish: " + r.stderr[-300:], "launched": None}
+    res = json.loads(line[0][7:]) if line else {"raised": "child did not finish: " + r.stderr[-300:], "launched": None}
+    res["stderr"] = r.stderr
+    return res
 
 
 def main():
@@ -79,6 +81,9 @@ def main():
                     check(f"{label}, {premode:03o} go2rtc.yaml that cannot be chmodded: refused, nothing launched",
                           r["raised"] == "PermissionError" and r["launched"] == 0, r)
                     check(f"{label}, {premode:03o} go2rtc.yaml that cannot be chmodded: no password written", not wrote)
+                    check(f"{label}, {premode:03o} go2rtc.yaml that cannot be chmodded: error and stderr name the file",
+                          "go2rtc.yaml" in r.get("message", "") and "go2rtc: go2rtc.yaml" in r["stderr"]
+                          and DVR_PASSWORD not in r["stderr"], r)
                 else:
                     check(f"{label}, 0600 go2rtc.yaml with permission changes refused: still written and launched",
                           r["raised"] is None and r["launched"] == 1 and wrote, r)

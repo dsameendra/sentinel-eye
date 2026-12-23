@@ -121,6 +121,10 @@ def _signing_key():
             fd = os.open(KEY_FILE, ro_flags)
         except FileNotFoundError:
             fd = None
+        except OSError as e:
+            if e.errno == errno.ELOOP:   # O_NOFOLLOW: say what is wrong, not "too many levels of symbolic links"
+                raise OSError(errno.ELOOP, "export_signing_key.pem is a symlink") from None
+            raise
         if fd is not None:
             try:
                 st = os.fstat(fd)

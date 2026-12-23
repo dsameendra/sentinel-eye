@@ -55,7 +55,7 @@ def child(kind):
         export._signing_key()
         print("RESULT:" + json.dumps({"raised": None}))
     except BaseException as e:   # noqa: BLE001 - recorded, judged by the parent
-        print("RESULT:" + json.dumps({"raised": type(e).__name__}))
+        print("RESULT:" + json.dumps({"raised": type(e).__name__, "message": str(e)}))
 
 
 def run(data, secret, kind="normal", other=b""):
@@ -123,6 +123,8 @@ def main():
             r = run(d, secret)
             check(f"{label}: a dangling symlink raises and nothing is created at its target",
                   not r.get("broken") and r["raised"] is not None and key.is_symlink() and not target.exists(), r["raised"])
+            check(f"{label}: the error says the key is a symlink",
+                  "export_signing_key.pem is a symlink" in r.get("message", ""), r.get("message"))
 
     print(f"{sum(PASS)}/{len(PASS)} passed")
     sys.exit(0 if all(PASS) else 1)
