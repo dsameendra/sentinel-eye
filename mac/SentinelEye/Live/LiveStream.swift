@@ -24,7 +24,8 @@ public final class LiveStream {
 
     public private(set) var state: State = .idle
     public private(set) var currentConfig: FMP4Config?
-    /// The last `error` text go2rtc sent, for AC-305's bucket; cleared by the next init segment.
+    /// The last `error` text go2rtc sent, or why the stream is terminal, for AC-305's bucket; cleared by the next
+    /// init segment.
     public private(set) var lastError: String?
 
     private let client: MSEClient
@@ -99,7 +100,8 @@ public final class LiveStream {
                     }
                 } catch let FMP4DemuxError.unsupportedCodec(reason) {
                     // Reconnecting would bring the same codec again.
-                    await self?.fail("Unsupported video format: \(reason)", run: current)
+                    // "codecs not matched" is what `ErrorBucket` reads as a format problem.
+                    await self?.fail("Unsupported video format (codecs not matched): \(reason)", run: current)
                 }
             }
         }
@@ -122,6 +124,7 @@ public final class LiveStream {
         guard run == self.run else { return }
         stop()
         state = .failed(message)
+        lastError = message
     }
 
     private func apply(_ event: MSEClientEvent, run: Int) {
@@ -134,12 +137,19 @@ public final class LiveStream {
         case .stalled:
             state = .stalled
         case let .closed(_, action):
-            if action == .authRequired { state = .authRequired }
-            if action == .forbidden { state = .forbidden }
+            if action == .authRequired {
+                state = .authRequired
+                lastError = "The app session has ended"
+            }
+            if action == .forbidden {
+                state = .forbidden
+                lastError = "This account may not watch this camera"
+            }
         case let .reconnecting(attempt, delay):
             state = .reconnecting(attempt: attempt, delay: delay)
         case let .failed(message):
             state = .failed(message)
+            lastError = message
         case .fragment:
             break
         }
