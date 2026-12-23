@@ -64,7 +64,6 @@ public enum ErrorRedactor {
 
     private static func pattern(_ source: String) -> NSRegularExpression {
         // The patterns are literals apart from an escaped host name, so they always compile.
-        // swiftlint:disable:next force_try
         try! NSRegularExpression(pattern: source, options: .caseInsensitive)
     }
 
