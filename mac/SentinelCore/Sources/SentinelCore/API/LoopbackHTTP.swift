@@ -66,6 +66,53 @@ public final class LoopbackHTTP: Sendable {
         }
     }
 
+    /// `send` on a connection of its own, verified the same way. For answers that take long: the shared keep-alive
+    /// connection serialises every request made on it.
+    public func sendOnOwnConnection(
+        _ request: LoopbackHTTPRequest,
+        cookie: String? = nil
+    ) async throws -> LoopbackHTTPResponse {
+        try await onOwnConnection(request, cookie: cookie) { transport in
+            try await HTTPWireParser.readResponse(from: transport, port: connection.port)
+        }
+    }
+
+    /// A GET whose 200 body goes to `file` as it arrives, with no size limit. Other answers are read as usual.
+    func download(
+        _ request: LoopbackHTTPRequest,
+        cookie: String?,
+        to file: DownloadFile
+    ) async throws -> LoopbackHTTPResponse {
+        try await onOwnConnection(request, cookie: cookie) { transport in
+            try await HTTPWireParser.streamResponse(from: transport, port: connection.port, to: file.append)
+        }
+    }
+
+    private func onOwnConnection(
+        _ request: LoopbackHTTPRequest,
+        cookie: String?,
+        read: (any LoopbackTransport) async throws -> LoopbackHTTPResponse
+    ) async throws -> LoopbackHTTPResponse {
+        let wire = try Self.serialize(
+            request: request,
+            host: connection.host,
+            port: connection.port,
+            secret: connection.secret,
+            cookie: cookie
+        )
+        try Task.checkCancellation()
+        let transport = try await connection.verifyIndependentHTTPTransport()
+        do {
+            try await transport.send(wire)
+            let response = try await read(transport)
+            await transport.close()
+            return response
+        } catch {
+            await transport.close()
+            throw error
+        }
+    }
+
     static func cookieHeaderValue(from cookie: String?) -> String? {
         guard let cookie, !cookie.isEmpty else { return nil }
         if cookie.hasPrefix("se_session=") {
@@ -170,17 +217,27 @@ public final class LoopbackHTTP: Sendable {
 /// `LoopbackHTTP`, and `LoopbackWebSocket`.
 enum HTTPWireParser {
     static let defaultMaxBodyBytes = 64 * 1024 * 1024
+    private static let maxErrorBodyBytes = 64 * 1024
     private static let headerTerminator = Data("\r\n\r\n".utf8)
     private static let maxHeaderBytes = 64 * 1024
     private static let maxChunkLineBytes = 4 * 1024
     private static let maxTrailerBytes = 16 * 1024
     private static let readChunkSize = 64 * 1024
 
-    static func readResponse(
+    private struct Head {
+        let status: Int
+        let headers: [String: String]
+        let lowerHeaders: [String: String]
+        let contentLength: Int?
+        /// Body bytes that arrived with the head.
+        let body: Data
+    }
+
+    private static func readHead(
         from transport: any LoopbackTransport,
         port: UInt16,
-        maxBodyBytes: Int = defaultMaxBodyBytes
-    ) async throws -> LoopbackHTTPResponse {
+        maxBodyBytes: Int
+    ) async throws -> Head {
         var buffer = Data()
 
         let headerEnd: Range<Data.Index>
@@ -200,7 +257,7 @@ enum HTTPWireParser {
         }
 
         let headerData = buffer[..<headerEnd.lowerBound]
-        var body = Data(buffer[headerEnd.upperBound...])
+        let body = Data(buffer[headerEnd.upperBound...])
         let headerText = String(decoding: headerData, as: UTF8.self)
         let lines = headerText.components(separatedBy: "\r\n")
         guard let statusLine = lines.first else {
@@ -235,6 +292,62 @@ enum HTTPWireParser {
             headers[key] = value
             lowerHeaders[lowerKey] = value
         }
+
+        return Head(
+            status: status,
+            headers: headers,
+            lowerHeaders: lowerHeaders,
+            contentLength: contentLengthValue,
+            body: body
+        )
+    }
+
+    /// A 200 body is handed to `sink` in pieces. It needs a length, or a cut-off answer would look complete.
+    static func streamResponse(
+        from transport: any LoopbackTransport,
+        port: UInt16,
+        to sink: (Data) throws -> Void
+    ) async throws -> LoopbackHTTPResponse {
+        let head = try await readHead(from: transport, port: port, maxBodyBytes: .max)
+        guard head.status == 200 else {
+            // An error body is small; anything else is refused rather than buffered.
+            let length = head.contentLength ?? 0
+            guard length <= maxErrorBodyBytes else {
+                throw VerifiedConnectionError.connectionClosed
+            }
+            var body = Data(head.body.prefix(length))
+            while body.count < length {
+                let chunk = try await transport.receive(maximumLength: length - body.count)
+                if chunk.isEmpty { throw VerifiedConnectionError.connectionClosed }
+                body.append(chunk.prefix(length - body.count))
+            }
+            return LoopbackHTTPResponse(status: head.status, headers: head.headers, body: body)
+        }
+        guard var remaining = head.contentLength, head.lowerHeaders["transfer-encoding"] == nil else {
+            throw VerifiedConnectionError.connectionClosed
+        }
+        var chunk = head.body
+        while true {
+            let piece = chunk.prefix(remaining)
+            if !piece.isEmpty { try sink(Data(piece)) }
+            remaining -= piece.count
+            if remaining == 0 { break }
+            try Task.checkCancellation()
+            chunk = try await transport.receive(maximumLength: min(readChunkSize, remaining))
+            if chunk.isEmpty { throw VerifiedConnectionError.connectionClosed }
+        }
+        return LoopbackHTTPResponse(status: head.status, headers: head.headers)
+    }
+
+    static func readResponse(
+        from transport: any LoopbackTransport,
+        port: UInt16,
+        maxBodyBytes: Int = defaultMaxBodyBytes
+    ) async throws -> LoopbackHTTPResponse {
+        let head = try await readHead(from: transport, port: port, maxBodyBytes: maxBodyBytes)
+        let (status, headers, lowerHeaders) = (head.status, head.headers, head.lowerHeaders)
+        let contentLengthValue = head.contentLength
+        var body = head.body
 
         // After a 101 the bytes are no longer HTTP: hand back whatever arrived with the head so a WebSocket
         // reader does not lose the first frame.

@@ -20,6 +20,7 @@ captures/
 exports/
 # macOS matches names case-insensitively: without this the app's Exports screen sources are ignored too.
 !mac/SentinelEye*/**/Exports/
+!mac/SentinelCore/**/Exports/
 # Stray clips anywhere in the tree (camera footage).
 *.mp4
 *.mkv

@@ -489,6 +489,7 @@ public final class VerifiedConnection: Sendable {
     ) async throws -> T {
         await state.acquire()
         do {
+            try Task.checkCancellation()
             let transport = try await verifyForRequestLocked(purpose: .http)
             let result = try await body(transport)
             await state.release()
@@ -504,6 +505,12 @@ public final class VerifiedConnection: Sendable {
     func verifyIndependentWebSocketTransport() async throws -> any LoopbackTransport {
         try await verifyHostAndOwnership()
         return try await openAndVerifyFreshTransport(purpose: .ws)
+    }
+
+    /// A verified HTTP transport outside the keep-alive one, for a long transfer. The caller closes it.
+    func verifyIndependentHTTPTransport() async throws -> any LoopbackTransport {
+        try await verifyHostAndOwnership()
+        return try await openAndVerifyFreshTransport(purpose: .http)
     }
 
     /// Returns a verified, `.ready` loopback transport for the requested purpose.
@@ -562,6 +569,7 @@ public final class VerifiedConnection: Sendable {
             }
         } catch let err as VerifiedConnectionError {
             await transport.close()
+            try Self.rethrowCancellation(err)
             switch err {
             case .unverified, .unanswered, .ownerUnknown:
                 throw err
@@ -572,10 +580,19 @@ public final class VerifiedConnection: Sendable {
             }
         } catch {
             await transport.close()
+            try Self.rethrowCancellation(error)
             throw VerifiedConnectionError.unanswered(port: port, reason: String(describing: error))
         }
 
         return transport
+    }
+
+    /// A caller that gave up is not a listener that failed its hello. The cancelled socket can surface as almost any
+    /// error, so the task is asked too. A wrong answer stays a wrong answer.
+    private static func rethrowCancellation(_ error: any Error) throws {
+        if error is CancellationError { throw CancellationError() }
+        if case .unverified? = error as? VerifiedConnectionError { return }
+        try Task.checkCancellation()
     }
 
     private func verifyForRequestLocked(purpose: HelloProof.Purpose) async throws -> any LoopbackTransport {
@@ -631,6 +648,7 @@ public final class VerifiedConnection: Sendable {
 
     private func performHello(on transport: any LoopbackTransport, purpose: HelloProof.Purpose) async throws {
         try await transport.start()
+        try Task.checkCancellation() // a cancelled socket is "not ready", which must not read as a wrong listener
         guard transport.state == .ready else {
             throw VerifiedConnectionError.unverified(port: port, reason: "transport not ready")
         }
@@ -665,6 +683,7 @@ public final class VerifiedConnection: Sendable {
             throw VerifiedConnectionError.unverified(port: port, reason: "hello purpose mismatch")
         }
 
+        try Task.checkCancellation() // a cancelled socket has no endpoints either
         guard let remote = transport.remoteEndpoint, let local = transport.localEndpoint else {
             throw VerifiedConnectionError.unverified(port: port, reason: "missing connection endpoint")
         }
