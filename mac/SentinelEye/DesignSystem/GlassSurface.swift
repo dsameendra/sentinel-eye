@@ -58,6 +58,8 @@ public struct GlassSurface<Content: View>: View {
                 }
             }
             .clipShape(shape)
+            // Without a container of its own the identifier would replace that of every control inside.
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier(metadata.accessibilityIdentifier)
     }
 }
