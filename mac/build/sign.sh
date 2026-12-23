@@ -187,6 +187,8 @@ for scan_dir in "$RES" "$FRAMEWORKS"; do
 done
 
 # Sign bundled runtime executables with hardened runtime (no DYLD injection entitlement).
+# python3.14 also gets the app's entitlements (disable-library-validation, nothing for DYLD): an ad-hoc or self-signed
+# identity has no Team ID, so without it library validation refuses every compiled module and the engine cannot start.
 for rel in \
   "python/bin/python3.14" \
   "bin/go2rtc" \
@@ -197,7 +199,11 @@ for rel in \
     echo "ERROR: required bundled executable not found: $target" >&2
     exit 1
   fi
-  codesign --force --options runtime --sign "$IDENTITY" "$target"
+  if [ "$rel" = "python/bin/python3.14" ]; then
+    codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$target"
+  else
+    codesign --force --options runtime --sign "$IDENTITY" "$target"
+  fi
 done
 
 # Sign the main app bundle with SentinelEye.entitlements and hardened runtime.

@@ -645,3 +645,18 @@ spike documents (measured on one Apple Silicon Mac against a synthetic rig; neve
   AC-020/AC-021/AC-110 amended; U-92 and U-22 must implement the client requirements and the v2 message; U-19's guardian runs
   `launch.py script serve.py` (not the uvicorn CLI); U-24 passes the bind list (loopback, plus the LAN address when LAN is on);
   U-66's LAN-on audit expects exactly the two sockets of AC-027.
+
+## D-21 Build first, test in batches (user, 2026-12-23)
+
+Replaces the per-unit test-first process (D-16, and the test-first order in PLAN.md) for the remaining units, so the
+user gets a working app sooner. UI bugs will surface later and some rework is likely.
+
+- **While building:** compile, existing tests and macOS CI before each merge; one review per milestone batch; one
+  launch-and-look check per milestone on synthetic cameras.
+- **Still tested and reviewed with the change:** passwords, user roles, settings saves, recorder login and lockout,
+  and anything that deletes or overwrites files.
+- **Deferred:** new XCUITests (run after milestone 4), separate test-author and frozen-test rounds for UI units, and
+  mutation, red-team, soak, kill-timing and accessibility passes (before release).
+- **Milestones:** (1) launchable app, (2) live view with recorder setup, (3) playback, events and exports,
+  (4) everyday use, (5) remaining features, then the deferred testing and release.
+
