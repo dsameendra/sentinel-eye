@@ -24,7 +24,7 @@ public enum CloseCodePolicy {
         case 4403: return .forbidden
         case 1008: return .invalidRequest
         case 1000: return .feedEnded
-        case nil, 1006, 4409:
+        case nil, 1001, 1006, 1011, 1012, 4409:
             // A close before accept is a bare HTTP 403 for URLSession (no code): before any footage it means "not
             // ready, retry"; after a segment it is just the feed ending.
             return receivedSegment ? .feedEnded : .retry

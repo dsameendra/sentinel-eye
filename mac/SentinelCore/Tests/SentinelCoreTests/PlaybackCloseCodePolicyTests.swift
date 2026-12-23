@@ -49,9 +49,17 @@ struct PlaybackCloseCodePolicyTests {
         #expect(P.disposition(closeCode: 1006, receivedSegment: true) == .feedEnded)
     }
 
+    @Test("a server restart or internal close behaves like 1006, as the web player reopens")
+    func restart() {
+        for c in [1001, 1011, 1012] {
+            #expect(P.disposition(closeCode: c, receivedSegment: false) == .retry, "\(c)")
+            #expect(P.disposition(closeCode: c, receivedSegment: true) == .feedEnded, "\(c) after segment")
+        }
+    }
+
     @Test("any other code is a failure")
     func other() {
-        for c in [1001, 1002, 1011, 1012, 4000, 4402, 4500] {
+        for c in [1002, 4000, 4402, 4500] {
             #expect(P.disposition(closeCode: c, receivedSegment: false) == .failed, "\(c)")
             #expect(P.disposition(closeCode: c, receivedSegment: true) == .failed, "\(c) after segment")
         }
