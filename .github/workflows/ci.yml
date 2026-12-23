@@ -154,6 +154,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0   # check_no_web.sh compares web/ with origin/main
 
       # Fail closed: the guarded steps below must not skip because a required file went missing.
       - name: Check required project files
@@ -202,6 +203,21 @@ jobs:
       - name: Generate the Xcode project
         if: hashFiles('mac/project.yml') != ''
         run: xcodegen generate --spec mac/project.yml
+
+      # The script skips its web/ comparison when there is no main to compare with, so insist on one.
+      - name: No WebKit in the app, no unapproved web/ changes
+        run: |
+          set -euo pipefail
+          git rev-parse --verify --quiet origin/main
+          bash mac/build/check_no_web.sh
+
+      # Unit tests only: the hosted runner has no desktop session for XCUITests (mac/build/ui_tests.sh).
+      - name: Build the app and run its unit tests
+        if: hashFiles('mac/project.yml') != ''
+        run: |
+          xcodebuild test -project mac/SentinelEye.xcodeproj -scheme SentinelEye \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/derived" \
+            -only-testing:SentinelEyeTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
 
       - name: Swift package tests (SentinelCore)
         if: hashFiles('mac/SentinelCore/Package.swift') != ''

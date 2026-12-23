@@ -35,6 +35,10 @@ fi
 if [[ ! -x "$STAGE/bin/go2rtc" && -x "$MAIN/bin/go2rtc" ]]; then
   cp "$MAIN/bin/go2rtc" "$STAGE/bin/go2rtc"
 fi
+# The backend refuses to start without both media tools. Nothing is decoded here (no recorder), so stand-ins do.
+for tool in ffmpeg ffprobe; do
+  [[ -x "$STAGE/bin/$tool" ]] || ln -sf /usr/bin/false "$STAGE/bin/$tool"
+done
 cp "$REPO/mac/SentinelEye/Resources/guardian.py" \
    "$REPO/mac/SentinelEye/Resources/launch.py" \
    "$REPO/mac/SentinelEye/Resources/serve.py" \
@@ -88,7 +92,8 @@ JSON
 }
 
 healthy() {
-  [ "$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://127.0.0.1:$PORT/api/status")" = 200 ]
+  # Not just HTTP 200: the backend answers before go2rtc is up, and the scenarios look for go2rtc's process.
+  curl -s -m 2 "http://127.0.0.1:$PORT/api/status" | grep -q '"go2rtc": *true'
 }
 
 wait_healthy() {
@@ -289,6 +294,35 @@ else
   FAILS=$((FAILS + 1))
   cleanup
 fi
+
+for how in SIGTERM "Apple event"; do
+echo "--- 6 quit twice while the engine is still stopping ($how)"
+if start_app; then
+  ALL="$APID $DESC"
+  # A frozen backend can't react to SIGTERM, so the stop takes until the supervisor's SIGKILL two seconds later.
+  kill -STOP "$BACKEND"
+  kill -TERM "$APID"
+  sleep 0.5
+  if [ "$how" = SIGTERM ]; then
+    kill -TERM "$APID"
+  else
+    osascript -e "ignoring application responses" -e "tell application id \"$BID\" to quit" -e "end ignoring" >/dev/null 2>&1
+  fi
+  sleep 0.5
+  if alive "$APID" && alive "$BACKEND"; then
+    echo "PASS  6 the second quit ($how) waits for the first"
+  else
+    echo "FAIL  6 ($how): the app left before its engine had stopped"
+    FAILS=$((FAILS + 1))
+  fi
+  wait_app_exit 30
+  assert_gone "6 nothing is left after both quits ($how)" $ALL
+else
+  echo "FAIL  6: start"
+  FAILS=$((FAILS + 1))
+  cleanup
+fi
+done
 
 echo "=== failures: $FAILS"
 [ "$FAILS" -eq 0 ]

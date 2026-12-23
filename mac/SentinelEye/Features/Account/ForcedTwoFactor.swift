@@ -68,6 +68,7 @@ public struct ForcedTwoFactorModalView: View {
             .padding(DesignTokens.Spacing.xl)
             .frame(maxWidth: 460)
             .glassSurface(name: "forcedTwoFactor.modal", cornerRadius: DesignTokens.Radius.lg)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("forced2fa.modal")
 
             if dismissDisabled {

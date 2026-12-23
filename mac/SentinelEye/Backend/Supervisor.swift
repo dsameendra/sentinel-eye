@@ -10,31 +10,47 @@ import SentinelCore
 /// probes per AC-030(b) (no high-level HTTP client APIs).
 @MainActor
 final class Supervisor: ObservableObject {
-    @Published private(set) var state: SupervisorState = .idle
+    @Published private(set) var state: SupervisorState = .idle {
+        didSet { onStateChange?(state) }
+    }
 
     var onReconnect: (() -> Void)?
+    /// Called on every assignment, including the `.healthy` republished by each probe.
+    var onStateChange: ((SupervisorState) -> Void)?
+    /// The guardian's pid (also its process group), for the orphan-sweep record.
+    var onSpawn: ((pid_t) -> Void)?
+    /// No port could be allocated for a start or retry, so nothing was spawned.
+    var onPortFailure: ((PortPickerError) -> Void)?
 
     private var machine: SupervisorStateMachine
     private let launcher: GuardianLauncher
     private let configProvider: (_ allocation: PortAllocation) -> GuardianLaunchConfig
-    private let lanEnabledProvider: () -> Bool
+    private let portAllocator: () throws(PortPickerError) -> PortAllocation
     private let logFilePath: String?
     private let backendLogPath: String?
 
     private var scheduledTask: Task<Void, Never>?
     private var escalationTasks: [pid_t: Task<Void, Never>] = [:]
+    /// Callers of `stop` waiting for the same processes to end; nil when no stop is running.
+    private var stopWaiters: [@MainActor @Sendable () -> Void]?
+    private nonisolated static let killConfirmSeconds: TimeInterval = 2
+
+    /// `state` already says `.stopped` while the processes are still ending.
+    var isStopping: Bool { stopWaiters != nil }
     private nonisolated(unsafe) var sleepObserver: (any NSObjectProtocol)?
     private nonisolated(unsafe) var wakeObserver: (any NSObjectProtocol)?
 
     init(
         logFilePath: String? = nil,
         backendLogPath: String? = nil,
-        lanEnabledProvider: @escaping () -> Bool = { false },
+        portAllocator: @escaping () throws(PortPickerError) -> PortAllocation = { () throws(PortPickerError) in
+            try PortPicker.pick(lanEnabled: false)
+        },
         configProvider: @escaping (_ allocation: PortAllocation) -> GuardianLaunchConfig
     ) {
         self.logFilePath = logFilePath
         self.backendLogPath = backendLogPath
-        self.lanEnabledProvider = lanEnabledProvider
+        self.portAllocator = portAllocator
         self.configProvider = configProvider
         self.machine = SupervisorStateMachine(now: ProcessInfo.processInfo.systemUptime)
 
@@ -61,42 +77,51 @@ final class Supervisor: ObservableObject {
     func start() {
         guard case .idle = machine.state else { return }
         do {
-            let allocation = try PortPicker.pick(lanEnabled: lanEnabledProvider())
+            let allocation = try portAllocator()
             let effects = machine.start(portAllocation: allocation, now: now())
             state = machine.state
             apply(effects)
         } catch {
             log("Failed to pick ports: \(error)")
+            onPortFailure?(error)
         }
     }
 
     func retry() {
         scheduledTask?.cancel()
         do {
-            let allocation = try PortPicker.pick(lanEnabled: lanEnabledProvider())
+            let allocation = try portAllocator()
             let effects = machine.retry(portAllocation: allocation, now: now())
             state = machine.state
             apply(effects)
         } catch {
             log("Failed to pick ports on retry: \(error)")
+            onPortFailure?(error)
         }
     }
 
     func reportSecurityFailure(_ reason: SecurityFailureReason) {
-        let lanEnabled = lanEnabledProvider()
         let fallback = PortAllocation(serverPort: PortPicker.lanServerPort, webrtcPort: PortPicker.lanWebRTCPort)
         let effects = machine.handleSecurityFailure(
             reason,
-            portAllocation: (try? PortPicker.pick(lanEnabled: lanEnabled)) ?? fallback,
+            portAllocation: (try? portAllocator()) ?? fallback,
             now: now()
         )
         state = machine.state
         apply(effects)
     }
 
-    func stop(completion: @escaping @Sendable () -> Void) {
+    /// Calls back on the main queue once every process of this engine is gone.
+    func stop(completion: @escaping @MainActor @Sendable () -> Void) {
+        guard stopWaiters == nil else {
+            stopWaiters?.append(completion)
+            return
+        }
+        stopWaiters = [completion]
         scheduledTask?.cancel()
         scheduledTask = nil
+        // Groups of engines that were replaced or failed and may still be dying: this stop takes over killing them.
+        var groups = Set(escalationTasks.keys)
         for task in escalationTasks.values {
             task.cancel()
         }
@@ -105,33 +130,42 @@ final class Supervisor: ObservableObject {
         let activePGID = machine.guardianPGID ?? launcher.activeProcess?.pgid
         if let pgid = activePGID, pgid > 0 {
             launcher.markNormalCleanup(pgid: pgid)
+            groups.insert(pgid)
         }
 
         let effects = machine.stop(now: now())
         state = machine.state
-        launcher.closeStdinPipe()
+        // Signal first: the guardian logs whichever it notices first as the reason it stopped, and a closed pipe
+        // means "the app died".
         apply(effects.filter {
             if case .scheduleKillEscalation = $0 { return false }
             return true
         })
-
-        guard let pgid = activePGID, pgid > 0 else {
-            completion()
-            return
-        }
+        launcher.closeStdinPipe()
 
         let launcher = self.launcher
-        DispatchQueue.global(qos: .utility).async {
-            let deadline = Date().addingTimeInterval(SupervisorConstants.guardianDeathKillGraceSeconds)
-            while Date() < deadline {
-                if Darwin.killpg(pgid, 0) != 0 && errno == ESRCH {
-                    completion()
-                    return
-                }
-                Thread.sleep(forTimeInterval: 0.05)
+        DispatchQueue.global(qos: .utility).async { [groups] in
+            let left = Self.waitUntilGone(groups, seconds: SupervisorConstants.guardianDeathKillGraceSeconds)
+            for pgid in left {
+                launcher.killGroup(pgid: pgid, signal: SIGKILL, mechanism: "stop-escalation")
             }
-            launcher.killGroup(pgid: pgid, signal: SIGKILL, mechanism: "stop-escalation")
-            completion()
+            _ = Self.waitUntilGone(left, seconds: Self.killConfirmSeconds)
+            DispatchQueue.main.async {
+                let waiters = self.stopWaiters ?? []
+                self.stopWaiters = nil
+                waiters.forEach { $0() }
+            }
+        }
+    }
+
+    /// Returns the process groups that still exist after `seconds`.
+    private nonisolated static func waitUntilGone(_ groups: Set<pid_t>, seconds: TimeInterval) -> Set<pid_t> {
+        let deadline = Date().addingTimeInterval(seconds)
+        var left = groups
+        while true {
+            left = left.filter { !(Darwin.killpg($0, 0) != 0 && errno == ESRCH) }
+            guard !left.isEmpty, Date() < deadline else { return left }
+            Thread.sleep(forTimeInterval: 0.05)
         }
     }
 
@@ -215,6 +249,7 @@ final class Supervisor: ObservableObject {
                 }
             }
             machine.recordSpawned(pid: spawned.pid, pgid: spawned.pgid)
+            onSpawn?(spawned.pid)
             state = machine.state
         } catch {
             log("spawn failed: \(error)")
@@ -252,7 +287,7 @@ final class Supervisor: ObservableObject {
             }
             guard let self, !Task.isCancelled else { return }
             do {
-                let allocation = try PortPicker.pick(lanEnabled: self.lanEnabledProvider())
+                let allocation = try self.portAllocator()
                 let effects = self.machine.handleRestartTimerFired(portAllocation: allocation, now: self.now())
                 self.state = self.machine.state
                 self.apply(effects)

@@ -5,6 +5,7 @@ import SwiftUI
 /// Stable window identifiers used by SwiftUI scenes and deep-link dispatch.
 public enum AppWindowID {
     public static let main = "sentinel.main"
+    public static let shortcuts = "sentinel.shortcuts"
 }
 
 /// Reusable main window group configuration hosting the app shell.

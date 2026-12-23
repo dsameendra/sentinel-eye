@@ -115,6 +115,7 @@ struct ForeignBackendSheet: View {
         .frame(width: 520)
         .background(Color.sentinelGraphitePanel)
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("instanceGuard.foreignBackendSheet")
         .onChange(of: policy) { _, _ in
             showStartAnywayField = false
@@ -177,6 +178,7 @@ struct ForeignBackendBanner: View {
             .padding(.horizontal, DesignTokens.Spacing.md)
             .padding(.vertical, DesignTokens.Spacing.sm)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("instanceGuard.periodicBanner")
     }
 }
@@ -243,6 +245,7 @@ struct PortInUseErrorView: View {
         .frame(maxWidth: 480)
         .background(Color.sentinelGraphitePanel)
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("instanceGuard.portInUseView")
     }
 }

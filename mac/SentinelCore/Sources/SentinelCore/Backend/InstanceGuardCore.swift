@@ -141,7 +141,7 @@ public struct OrphanSweepResult: Equatable, Sendable {
 }
 
 public enum OrphanSweeper {
-    private static let startTimeToleranceSeconds: TimeInterval = 0.001
+    fileprivate static let startTimeToleranceSeconds: TimeInterval = 0.001
 
     /// Sweeps recorded child processes strictly after `DataDirLock` is held.
     ///
@@ -190,6 +190,39 @@ public enum OrphanSweeper {
             skipped: skipped,
             remainingRecords: []
         )
+    }
+}
+
+extension OrphanSweeper {
+    /// Second half of the sweep (AC-106): waits for the processes that got TERM and kills the ones that ignore it.
+    /// Pid and start time are read again right before each signal, so a reused pid is never hit.
+    /// Returns what is still running after that.
+    public static func finishSweep(
+        terminated: [ChildProcessIdentity],
+        termPolls: Int,
+        killPolls: Int,
+        isolation: isolated (any Actor)? = #isolation,
+        startTimeOf: (pid_t) -> TimeInterval?,
+        kill: (pid_t, Int32) -> Void,
+        pause: () async -> Void
+    ) async -> [ChildProcessIdentity] {
+        func running(_ records: [ChildProcessIdentity]) -> [ChildProcessIdentity] {
+            records.filter { record in
+                startTimeOf(record.pid).map { abs($0 - record.startTime) <= startTimeToleranceSeconds } ?? false
+            }
+        }
+
+        var left = running(terminated)
+        for (polls, signal) in [(termPolls, SIGKILL), (killPolls, nil)] as [(Int, Int32?)] {
+            for _ in 0 ..< polls where !left.isEmpty {
+                await pause()
+                left = running(left)
+            }
+            if let signal {
+                for record in left { kill(record.pid, signal) }
+            }
+        }
+        return left
     }
 }
 

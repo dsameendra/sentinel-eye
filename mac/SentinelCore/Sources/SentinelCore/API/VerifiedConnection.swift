@@ -45,20 +45,47 @@ public typealias LoopbackTransportFactory = @Sendable (
 /// Errors thrown by ``VerifiedConnection``, ``LoopbackHTTP``, and ``LoopbackWebSocket``.
 public enum VerifiedConnectionError: Error, Equatable, Sendable, CustomStringConvertible {
     case unverified(port: UInt16, reason: String)
+    /// The owner of the port couldn't be told, also not on a second look. Nothing was sent.
+    case ownerUnknown(port: UInt16, cause: UnknownOwner)
+    /// The hello got no answer (refused, dropped or silent). No credential was written, so a fresh hello may
+    /// be tried; an answer that does not verify is `.unverified`.
+    case unanswered(port: UInt16, reason: String)
     case connectionClosed
     case invalidRequest(String)
     case timeout
 
     public var description: String {
         switch self {
-        case let .unverified(port, _):
+        case let .unverified(port, _), let .unanswered(port, _):
             return "This isn't the Sentinel Eye video engine on port \(port)"
+        case let .ownerUnknown(port, _):
+            return "Can't tell which app is using port \(port)"
         case .connectionClosed:
             return "The connection to the Sentinel Eye video engine was closed"
         case let .invalidRequest(detail):
             return "Invalid loopback request: \(detail)"
         case .timeout:
             return "Timed out waiting for the Sentinel Eye video engine"
+        }
+    }
+}
+
+extension VerifiedConnectionError {
+    /// Whether trying again cannot help: a listener that answered wrongly, or a request that is itself invalid.
+    var isFinal: Bool {
+        switch self {
+        case .unverified, .invalidRequest: return true
+        case .unanswered, .ownerUnknown, .connectionClosed, .timeout: return false
+        }
+    }
+
+    /// Whether whoever listens on the port failed to prove it is our engine (SEC-a2). Silence counts as well as a
+    /// wrong answer: the port belongs to our own backend by then, and one that can't say hello is of no use.
+    /// An owner that merely can't be read does not count.
+    public var failedToProveItself: Bool {
+        switch self {
+        case .unverified, .unanswered: return true
+        case .ownerUnknown, .connectionClosed, .invalidRequest, .timeout: return false
         }
     }
 }
@@ -332,6 +359,8 @@ public final class VerifiedConnection: Sendable {
     public let helloTimeout: Duration
     public let expectedOwner: ProcessIdentity?
     public let ownership: ListenerOwnership?
+    private let ownershipRecheckDelay: Duration
+    private static let ownershipLooks = 3
     private let transportFactory: LoopbackTransportFactory
     private let state = State()
 
@@ -400,6 +429,7 @@ public final class VerifiedConnection: Sendable {
         helloTimeout: Duration = .seconds(1),
         expectedOwner: ProcessIdentity? = nil,
         ownership: ListenerOwnership? = nil,
+        ownershipRecheckDelay: Duration = .milliseconds(300),
         transportFactory: @escaping LoopbackTransportFactory = VerifiedConnection.defaultTransportFactory
     ) {
         self.host = host
@@ -408,6 +438,7 @@ public final class VerifiedConnection: Sendable {
         self.helloTimeout = helloTimeout
         self.expectedOwner = expectedOwner
         self.ownership = ownership
+        self.ownershipRecheckDelay = ownershipRecheckDelay
         self.transportFactory = transportFactory
     }
 
@@ -471,7 +502,7 @@ public final class VerifiedConnection: Sendable {
     /// Opens and verifies an independent WebSocket transport without displacing or
     /// closing any active HTTP keep-alive transport.
     func verifyIndependentWebSocketTransport() async throws -> any LoopbackTransport {
-        try verifyHostAndOwnership()
+        try await verifyHostAndOwnership()
         return try await openAndVerifyFreshTransport(purpose: .ws)
     }
 
@@ -480,8 +511,8 @@ public final class VerifiedConnection: Sendable {
     /// - Always runs loopback-host check and `ownership.verify(port:expected:)` when configured.
     /// - Reuses an already-verified `.ready` connection for HTTP keep-alive.
     /// - Always opens a fresh connection and performs a fresh `p=ws` hello for WebSocket upgrades.
-    /// - Closes the transport and throws `.unverified(port:reason:)` on any failure without
-    ///   writing any credential bytes.
+    /// - Closes the transport on any hello failure without writing any credential bytes, and throws
+    ///   `.unverified` for a wrong answer or `.unanswered` for none.
     public func verifyForRequest(purpose: HelloProof.Purpose = .http) async throws -> any LoopbackTransport {
         await state.acquire()
         do {
@@ -494,15 +525,24 @@ public final class VerifiedConnection: Sendable {
         }
     }
 
-    private func verifyHostAndOwnership() throws {
+    /// One slow `lsof` on a loaded Mac is not an attack, so an unknown owner gets another look before it is refused.
+    private func verifyHostAndOwnership() async throws {
         guard Self.isLoopbackHost(host) else {
             throw VerifiedConnectionError.unverified(port: port, reason: "non-loopback host")
         }
         if let ownership, let expectedOwner {
-            do {
-                try ownership.verify(port: port, expected: expectedOwner)
-            } catch {
-                throw VerifiedConnectionError.unverified(port: port, reason: "ownership check failed: \(error)")
+            for look in 1 ... Self.ownershipLooks {
+                do {
+                    try ownership.verify(port: port, expected: expectedOwner)
+                    return
+                } catch let ListenerOwnershipError.unknown(_, cause) {
+                    guard look < Self.ownershipLooks else {
+                        throw VerifiedConnectionError.ownerUnknown(port: port, cause: cause)
+                    }
+                    try await Task.sleep(for: ownershipRecheckDelay)
+                } catch {
+                    throw VerifiedConnectionError.unverified(port: port, reason: "ownership check failed: \(error)")
+                }
             }
         }
     }
@@ -522,20 +562,24 @@ public final class VerifiedConnection: Sendable {
             }
         } catch let err as VerifiedConnectionError {
             await transport.close()
-            if case .unverified = err {
+            switch err {
+            case .unverified, .unanswered, .ownerUnknown:
                 throw err
+            case .invalidRequest:
+                throw VerifiedConnectionError.unverified(port: port, reason: err.description)
+            case .connectionClosed, .timeout:
+                throw VerifiedConnectionError.unanswered(port: port, reason: err.description)
             }
-            throw VerifiedConnectionError.unverified(port: port, reason: err.description)
         } catch {
             await transport.close()
-            throw VerifiedConnectionError.unverified(port: port, reason: String(describing: error))
+            throw VerifiedConnectionError.unanswered(port: port, reason: String(describing: error))
         }
 
         return transport
     }
 
     private func verifyForRequestLocked(purpose: HelloProof.Purpose) async throws -> any LoopbackTransport {
-        try verifyHostAndOwnership()
+        try await verifyHostAndOwnership()
 
         if let reusable = await state.getReusable(purpose: purpose) {
             return reusable
@@ -575,7 +619,7 @@ public final class VerifiedConnection: Sendable {
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
-                throw VerifiedConnectionError.unverified(port: self.port, reason: "hello timed out")
+                throw VerifiedConnectionError.unanswered(port: self.port, reason: "timed out")
             }
             guard try await group.next() != nil else {
                 group.cancelAll()
