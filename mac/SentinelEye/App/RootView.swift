@@ -6,6 +6,7 @@ import SwiftUI
 
 struct RootView: View {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -28,6 +29,9 @@ struct RootView: View {
         }
         // Setup of a required second factor can't be closed away (AC-206).
         .windowDismissBehavior(model.screen == .forcedTwoFactor ? .disabled : .automatic)
+        .onAppear {
+            model.openMainWindow = { openWindow(id: AppWindowID.main) }
+        }
     }
 
     @ViewBuilder

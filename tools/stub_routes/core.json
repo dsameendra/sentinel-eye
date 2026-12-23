@@ -227,7 +227,9 @@
     "username": "stub",
     "password": "stub-password",
     "encrypted": false,
-    "key": ""
+    "key": "",
+    "channel_zero": false,
+    "channel_zero_path": ""
    },
    "channels": [
     {
@@ -238,7 +240,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "t2",
@@ -248,7 +252,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "t3",
@@ -258,7 +264,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "t4",
@@ -268,7 +276,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     }
    ],
    "display": {
@@ -290,7 +300,65 @@
   "status": 200,
   "body": {
    "channel_zero": false,
-   "configured": true
+   "configured": true,
+   "channels": [
+    {
+     "id": "t1",
+     "channel": 1,
+     "name": "Fake A",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "",
+     "main_path": "",
+     "aspect": "16:9",
+     "playback_path": ""
+    },
+    {
+     "id": "t2",
+     "channel": 2,
+     "name": "Fake B",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "",
+     "main_path": "",
+     "aspect": "16:9",
+     "playback_path": ""
+    },
+    {
+     "id": "t3",
+     "channel": 3,
+     "name": "Fake C",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "",
+     "main_path": "",
+     "aspect": "16:9",
+     "playback_path": ""
+    },
+    {
+     "id": "t4",
+     "channel": 4,
+     "name": "Fake D",
+     "enabled": true,
+     "sub_fps": "auto",
+     "main_fps": "auto",
+     "sub_path": "",
+     "main_path": "",
+     "aspect": "16:9",
+     "playback_path": ""
+    }
+   ],
+   "display": {
+    "layout": "3x3",
+    "quality": "auto",
+    "main_codec": "h264",
+    "fit": "contain",
+    "rotate_seconds": 0,
+    "theme": "auto"
+   }
   }
  },
  {
@@ -308,7 +376,9 @@
     "username": "stub",
     "password": "stub-password",
     "encrypted": false,
-    "key": ""
+    "key": "",
+    "channel_zero": false,
+    "channel_zero_path": ""
    },
    "channels": [
     {
@@ -319,7 +389,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "c2",
@@ -329,7 +401,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "c3",
@@ -339,7 +413,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "c4",
@@ -349,7 +425,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "c5",
@@ -359,7 +437,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "c6",
@@ -369,7 +449,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "c7",
@@ -379,7 +461,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     },
     {
      "id": "c8",
@@ -389,7 +473,9 @@
      "sub_fps": "auto",
      "main_fps": "auto",
      "sub_path": "/cam_sub",
-     "main_path": "/cam_main"
+     "main_path": "/cam_main",
+     "aspect": "16:9",
+     "playback_path": "/cam_main"
     }
    ],
    "display": {

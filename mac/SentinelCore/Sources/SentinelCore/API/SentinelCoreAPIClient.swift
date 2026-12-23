@@ -22,7 +22,8 @@ public final class SentinelCoreAPIClient: Sendable {
         headers: [String: String] = [:],
         body: Data? = nil,
         cookie: String? = nil,
-        includeAppSecret: Bool = true
+        includeAppSecret: Bool = true,
+        ownConnection: Bool = false
     ) async throws -> LoopbackHTTPResponse {
         let path = try endpoint.resolvedPath(pathParameters: pathParameters, query: query)
         for key in headers.keys {
@@ -38,12 +39,26 @@ public final class SentinelCoreAPIClient: Sendable {
             headers: filteredHeaders,
             body: body
         )
-        let response = try await http.send(
-            request,
-            appSecretHeader: includeAppSecret,
-            cookie: cookie
-        )
+        let response = ownConnection
+            ? try await http.sendOnOwnConnection(request, cookie: cookie)
+            : try await http.send(request, appSecretHeader: includeAppSecret, cookie: cookie)
         guard (200 ..< 300).contains(response.status) else {
+            throw APIError.from(response: response)
+        }
+        return response
+    }
+
+    /// A GET streamed into `file`; the returned response of a success carries no body.
+    func download(
+        _ endpoint: APIEndpoint,
+        pathParameters: [String: String],
+        cookie: String?,
+        to file: DownloadFile
+    ) async throws -> LoopbackHTTPResponse {
+        let path = try endpoint.resolvedPath(pathParameters: pathParameters)
+        let request = LoopbackHTTPRequest(method: endpoint.method, path: path)
+        let response = try await http.download(request, cookie: cookie, to: file)
+        guard response.status == 200 else {
             throw APIError.from(response: response)
         }
         return response

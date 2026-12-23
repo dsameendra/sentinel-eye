@@ -1,0 +1,41 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/export",
+  "scenarios": ["none"],
+  "status": 200,
+  "body": []
+ },
+ {
+  "method": "GET",
+  "path": "/api/export",
+  "status": 200,
+  "body": [
+   {"id": "done1", "state": "done", "cameras": ["Fake A"], "start_utc": "2026-12-17T03:00:00+00:00", "end_utc": "2026-12-17T03:02:00+00:00", "package": "signed", "operator": "admin", "size_bytes": 12582912, "created_utc": "2026-12-17T03:05:00+00:00", "expires_utc": "2099-01-01T00:00:00+00:00", "download": "done1.zip"},
+   {"id": "old1", "state": "done", "cameras": ["Fake B"], "start_utc": "2026-12-16T03:00:00+00:00", "end_utc": "2026-12-16T03:02:00+00:00", "package": "plain", "operator": "admin", "size_bytes": 1048576, "created_utc": "2026-12-16T03:05:00+00:00", "expires_utc": "2000-01-01T00:00:00+00:00", "download": "clip.mp4"},
+   {"id": "run1", "state": "running", "cameras": ["Fake A", "Fake B", "Fake C"], "start_utc": "2026-12-17T02:00:00+00:00", "end_utc": "2026-12-17T02:10:00+00:00", "package": "signed", "operator": "admin", "percent": 42, "progress": "0/3 cameras — exporting Fake A", "created_utc": "2026-12-17T03:06:00+00:00"},
+   {"id": "q1", "state": "queued", "cameras": ["Fake D"], "start_utc": "2026-12-17T01:00:00+00:00", "end_utc": "2026-12-17T01:10:00+00:00", "package": "plain", "operator": "admin", "position": 1, "created_utc": "2026-12-17T03:07:00+00:00"}
+  ]
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/export/run1",
+  "status": 200,
+  "body": {"state": "cancelling"}
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/export/q1",
+  "status": 409,
+  "body": {"detail": "That export has already finished (done)"}
+ },
+ {
+  "method": "GET",
+  "path": "/api/export/signing-key",
+  "status": 200,
+  "body": {
+   "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+   "fingerprint": "21FE 31DF A154 A261 626B F854 046F D227 1B7B ED4B 6ABE 45AA 5887 7EF4 7F97 21B9"
+  }
+ }
+]

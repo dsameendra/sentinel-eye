@@ -539,6 +539,23 @@ public final class VerifiedConnection: Sendable {
         return try await openAndVerifyFreshTransport(purpose: .ws)
     }
 
+    /// A verified HTTP transport outside the keep-alive one, for a long transfer. The caller closes it.
+    ///
+    /// These are opened many at a time, and a busy engine can miss the short hello limit. Nothing was written when a
+    /// hello goes unanswered, so it is asked again; a wrong answer is not.
+    func verifyIndependentHTTPTransport() async throws -> any LoopbackTransport {
+        for attempt in 1 ..< Self.extraHelloAttempts {
+            try await verifyHostAndOwnership()
+            do {
+                return try await openAndVerifyFreshTransport(purpose: .http)
+            } catch VerifiedConnectionError.unanswered {
+                try await Task.sleep(for: .milliseconds(200 * attempt))
+            }
+        }
+        try await verifyHostAndOwnership()
+        return try await openAndVerifyFreshTransport(purpose: .http)
+    }
+
     /// Returns a verified, `.ready` loopback transport for the requested purpose.
     ///
     /// - Always runs loopback-host check and `ownership.verify(port:expected:)` when configured.
@@ -557,6 +574,8 @@ public final class VerifiedConnection: Sendable {
             throw error
         }
     }
+
+    private static let extraHelloAttempts = 3
 
     /// One slow `lsof` on a loaded Mac is not an attack, so an unknown owner gets another look before it is refused.
     /// Every refusal happens before anything is sent.
