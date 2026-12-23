@@ -50,7 +50,6 @@ private struct EventsContent: View {
         .sheet(isPresented: $isShowingFilters) { filterSheet }
         .task { await model.appear() }
         .onChange(of: features.cameras) { model.camerasChanged() }
-        .onChange(of: features.recorderOffsetMinutes) { model.clockChanged() }
         .alert(
             EventActions.deleteConfirmTitle,
             isPresented: Binding(get: { bookmarkToDelete != nil }, set: { if !$0 { bookmarkToDelete = nil } }),

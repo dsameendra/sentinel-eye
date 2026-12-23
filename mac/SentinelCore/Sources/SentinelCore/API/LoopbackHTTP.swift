@@ -78,13 +78,17 @@ public final class LoopbackHTTP: Sendable {
     }
 
     /// A GET whose 200 body goes to `file` as it arrives, with no size limit. Other answers are read as usual.
+    /// The whole may take any time, but silence longer than `idleTimeout` ends it.
     func download(
         _ request: LoopbackHTTPRequest,
         cookie: String?,
-        to file: DownloadFile
+        to file: DownloadFile,
+        idleTimeout: Duration = .seconds(30)
     ) async throws -> LoopbackHTTPResponse {
         try await onOwnConnection(request, cookie: cookie) { transport in
-            try await HTTPWireParser.streamResponse(from: transport, port: connection.port, to: file.append)
+            try await HTTPWireParser.streamResponse(
+                from: IdleLimitedTransport(transport, timeout: idleTimeout), port: connection.port, to: file.append
+            )
         }
     }
 

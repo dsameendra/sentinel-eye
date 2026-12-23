@@ -40,7 +40,7 @@ public final class AppContext {
         body: Data? = nil,
         ownConnection: Bool = false
     ) async throws -> LoopbackHTTPResponse {
-        try await withSession { client, cookie in
+        try await withSession(isExtraConnection: ownConnection) { client, cookie in
             let response = try await client.core.send(
                 endpoint,
                 pathParameters: pathParameters,
@@ -57,12 +57,14 @@ public final class AppContext {
 
     /// Streams a finished export into `destination`, which only a complete download replaces.
     func downloadExport(jobID: String, to destination: URL) async throws -> ExportDownload {
-        try await withSession { client, cookie in
+        try await withSession(isExtraConnection: true) { client, cookie in
             try await ExportDownloader(client: client.core, cookie: cookie).download(jobID: jobID, to: destination)
         }
     }
 
-    private func withSession<T>(_ request: (APIClient, String?) async throws -> T) async throws -> T {
+    private func withSession<T>(
+        isExtraConnection: Bool, _ request: (APIClient, String?) async throws -> T
+    ) async throws -> T {
         guard let client = session.apiClient else { throw VerifiedConnectionError.connectionClosed }
         let cookie = await session.currentCookieHeader()
         do {
@@ -71,6 +73,9 @@ public final class AppContext {
             await session.handleHTTPFailure(error, sentCookie: cookie, currentRoute: router.currentRoute.hashPath)
             throw error
         } catch {
+            // An extra connection says its own hello, and silence there is no evidence against the engine: reporting
+            // it would restart a busy one. A wrong answer still counts, and the shared connection judges silence.
+            if isExtraConnection, case VerifiedConnectionError.unanswered = error { throw error }
             session.reportIfUnverified(error, from: client)
             throw error
         }

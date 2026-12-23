@@ -83,8 +83,9 @@ final class EventsModel {
         return true
     }
 
+    /// "Today" starts at the recorder's midnight, so another offset is another search.
     func clockChanged() {
-        if isWaitingForClock { runSearch() } else { rebuild() }
+        if isWaitingForClock || filter?.preset == .today { runSearch() } else { rebuild() }
     }
 
     func apply(_ change: (inout EventsFilter) -> Void) {

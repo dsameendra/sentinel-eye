@@ -19,6 +19,8 @@ final class ShellFeatures {
     @ObservationIgnored private unowned let context: AppContext
     @ObservationIgnored private var account: Account?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    /// How often the recorder is asked for its offset again, once it has said (it moves with daylight saving).
+    @ObservationIgnored var clockRefreshInterval: Duration = .seconds(60)
 
     private(set) var userID: Int?
     /// Every channel in the settings, enabled or not.
@@ -57,11 +59,14 @@ final class ShellFeatures {
 
         tasks = [
             Task { [weak self] in
-                while !Task.isCancelled {
-                    await self?.refreshContext()
-                    // Keep asking until the recorder has said; after that the screens ask when they open.
-                    if self?.recorderOffsetMinutes != nil, self?.cameras.isEmpty == false { return }
+                // Keep asking until the recorder has said, then only look for a changed offset.
+                while !Task.isCancelled, let self, recorderOffsetMinutes == nil || !hasReadCameras {
+                    await refreshContext()
                     try? await Task.sleep(for: .seconds(5))
+                }
+                while !Task.isCancelled, let interval = self?.clockRefreshInterval {
+                    try? await Task.sleep(for: interval)
+                    await self?.refreshClock()
                 }
             },
             // The bell's cadence is the web's: Live lights its dot on a 4 s event poll (F-061, bar.js:97-113).
@@ -106,10 +111,18 @@ final class ShellFeatures {
             if ordered != cameras { cameras = ordered }
             hasReadCameras = true
         }
+        await refreshClock()
+    }
+
+    private func refreshClock() async {
+        guard mayPoll, let account else { return }
         if let clock = try? await context.decode(RecorderClockDTO.self, from: .timelineTz), account == self.account,
            let offset = clock.offsetMinutes, TimeFormat.isValidOffset(minutes: offset)
         {
-            if offset != recorderOffsetMinutes { recorderOffsetMinutes = offset }
+            if offset != recorderOffsetMinutes {
+                recorderOffsetMinutes = offset
+                events?.clockChanged()
+            }
             AppPreferences.shared.recorderUtcOffsetCache = RecorderOffsetCache(offsetMinutes: offset, fetchedAt: Date())
         }
     }

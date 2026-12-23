@@ -1,5 +1,5 @@
 // Thumbnails, at most two in flight (AC-503(1), F-092; web/js/events.js:418-433). Each one can cost a recorder
-// playback session, so a failure is final and nothing is fetched for a card that is gone.
+// playback session, so what the server has settled is remembered and nothing is fetched for a card that is gone.
 
 import Foundation
 
@@ -11,15 +11,24 @@ public enum EventThumbnail: Equatable, Sendable {
 
 public actor EventThumbnailLoader {
     private static let slots = 2
+    public static let defaultCapacity = 300
 
     private let isEnabled: @Sendable () -> Bool
     private let fetch: @Sendable (Int) async throws -> Data
+    private let capacity: Int
     private var results: [Int: EventThumbnail] = [:]
+    /// The keys of `results`, oldest first.
+    private var order: [Int] = []
     private var running = 0
     private var nextTicket = 0
     private var queue: [(ticket: Int, continuation: CheckedContinuation<Bool, Never>)] = []
 
-    public init(isEnabled: @escaping @Sendable () -> Bool, fetch: @escaping @Sendable (Int) async throws -> Data) {
+    public init(
+        capacity: Int = EventThumbnailLoader.defaultCapacity,
+        isEnabled: @escaping @Sendable () -> Bool,
+        fetch: @escaping @Sendable (Int) async throws -> Data
+    ) {
+        self.capacity = capacity
         self.isEnabled = isEnabled
         self.fetch = fetch
     }
@@ -40,10 +49,25 @@ public actor EventThumbnailLoader {
         } catch is CancellationError {
             return .notRequested
         } catch {
+            // A busy recorder, a blocked one or a dropped connection may answer next time.
+            guard Self.isDefinitive(error) else { return .failed }
             result = .failed
         }
-        results[eventID] = result
+        remember(result, for: eventID)
         return result
+    }
+
+    /// There is no such event, or the server broke on this one.
+    private static func isDefinitive(_ error: any Error) -> Bool {
+        guard let status = (error as? APIError)?.status else { return false }
+        return status == 404 || status == 500
+    }
+
+    private func remember(_ result: EventThumbnail, for eventID: Int) {
+        if results.updateValue(result, forKey: eventID) == nil { order.append(eventID) }
+        while order.count > capacity {
+            results[order.removeFirst()] = nil
+        }
     }
 
     private func acquireSlot() async -> Bool {

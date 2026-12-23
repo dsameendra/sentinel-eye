@@ -19,9 +19,10 @@ struct SettingsScreen: View {
         }
     }
 
+    /// There are no tabs yet, so the key is on the one screen there is. U-51 moves it to the tab
+    /// `SigningKeyText.placement` names (Status for an admin, This device for an operator).
     private var showsSigningKey: Bool {
-        guard case let .settings(tab?) = context.router.currentRoute else { return false }
-        return SigningKeyText.placement(for: context.router.principal) == tab
+        SigningKeyText.placement(for: context.router.principal) != nil
     }
 
     private var detail: String? {

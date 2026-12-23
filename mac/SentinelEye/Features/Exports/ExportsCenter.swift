@@ -81,17 +81,11 @@ final class ExportsCenter {
         }
     }
 
-    /// Downloads and then reads the file back, so what is on disk is proven to be what arrived.
+    /// The download proves the file before it takes the destination's place.
     func write(jobID: String, to url: URL) async throws {
         savingJobIDs.insert(jobID)
         defer { savingJobIDs.remove(jobID) }
-        let download = try await context.downloadExport(jobID: jobID, to: url)
-        let digest = download.sha256
-        let intact = try await Task.detached { try ExportIntegrity.matches(fileAt: url, sha256: digest) }.value
-        guard intact else {
-            try? FileManager.default.removeItem(at: url)
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "The saved file doesn't match the download."])
-        }
+        _ = try await context.downloadExport(jobID: jobID, to: url)
         savedFiles[jobID] = url
     }
 

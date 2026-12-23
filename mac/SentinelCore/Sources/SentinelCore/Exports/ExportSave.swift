@@ -46,8 +46,10 @@ public enum ExportSave {
     private static func safeName(_ raw: String?) -> String? {
         guard let last = raw?.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last else { return nil }
         let printable = String(String.UnicodeScalarView(last.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }))
-        let name = String(printable.replacingOccurrences(of: ":", with: "-").drop { $0 == "." || $0 == " " })
-        return name.isEmpty ? nil : String(name.suffix(200))
+        // Cut first: the kept end may itself begin with a dot, and that would hide the file.
+        let kept = printable.replacingOccurrences(of: ":", with: "-").suffix(200)
+        let name = String(kept.drop { $0 == "." || $0 == " " })
+        return name.isEmpty ? nil : name
     }
 
     private static func fallbackName(jobID: String, package: String?) -> String {
