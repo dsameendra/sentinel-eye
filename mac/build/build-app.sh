@@ -54,10 +54,9 @@ codesign --verify --deep --strict "$APP"
 # (docs/mac/DECISIONS.md D-05; build-pyav.sh is not wired into build-bundle.sh yet). Anything else is fatal.
 if ! "$HERE/verify-bundle.sh" "$APP" > "$OUT/verify.log" 2>&1; then
   cat "$OUT/verify.log"
-  other=$(grep '^FAIL:' "$OUT/verify.log" | grep -vc '^FAIL: forbidden GPL codec artifact' || true)
-  if [ "$other" != "0" ]; then
-    exit 1
-  fi
+  # Both lines must be there: a verifier that died without printing a FAIL line must not count as the known failure.
+  grep '^FAIL: forbidden GPL codec artifact' "$OUT/verify.log" > /dev/null &&
+    grep -x 'Bundle verification failed with 1 error(s).' "$OUT/verify.log" > /dev/null || exit 1
   echo "WARNING: this app contains GPL libx264/libx265 (PyAV wheel). Run it locally; do not distribute it."
 else
   cat "$OUT/verify.log"
